@@ -59,7 +59,8 @@ internal class OwnerVoiceEmbeddingEngine(modelFile: File) : Closeable {
     companion object {
         const val SAMPLE_RATE = 16_000
         const val MIN_SAMPLES = SAMPLE_RATE * 2
-        internal fun pcm16ToFloat(samples: ShortArray): FloatArray =\n            FloatArray(samples.size) { index -> samples[index] / 32768.0f }
+        internal fun pcm16ToFloat(samples: ShortArray): FloatArray =
+            FloatArray(samples.size) { index -> samples[index] / 32768.0f }
 
         fun averageAndNormalize(embeddings: List<FloatArray>): FloatArray {
             require(embeddings.isNotEmpty()) { "At least one voice sample is required" }
