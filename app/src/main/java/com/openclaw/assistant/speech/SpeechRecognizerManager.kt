@@ -3,7 +3,6 @@ package com.openclaw.assistant.speech
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -23,7 +22,6 @@ import kotlinx.coroutines.runBlocking
 class SpeechRecognizerManager(private val context: Context) {
 
     private var recognizer: SpeechRecognizer? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
     private var foregroundContextRef: WeakReference<Context>? = null
 
     fun attachForegroundContext(context: Context) {
