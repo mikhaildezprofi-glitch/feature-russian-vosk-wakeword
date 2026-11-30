@@ -18,11 +18,11 @@ internal object OwnerVoiceVerificationPolicy {
     }
 
     fun evaluate(
-        enrolledProfile: FloatArray?,
+        enrolledProfiles: List<FloatArray>?,
         candidateEmbedding: FloatArray?,
         calibratedThreshold: Float?
     ): Decision {
-        if (enrolledProfile == null || enrolledProfile.isEmpty()) {
+        if (enrolledProfiles.isNullOrEmpty()) {
             return Decision.MissingProfile
         }
         if (calibratedThreshold == null || !calibratedThreshold.isFinite() ||
@@ -31,17 +31,20 @@ internal object OwnerVoiceVerificationPolicy {
             return Decision.MissingThreshold
         }
         if (candidateEmbedding == null || candidateEmbedding.isEmpty() ||
-            enrolledProfile.size != candidateEmbedding.size ||
-            enrolledProfile.any { !it.isFinite() } ||
             candidateEmbedding.any { !it.isFinite() } ||
-            enrolledProfile.all { it == 0f } ||
-            candidateEmbedding.all { it == 0f }
+            candidateEmbedding.all { it == 0f } ||
+            enrolledProfiles.any { profile ->
+                profile.isEmpty() || profile.size != candidateEmbedding.size ||
+                    profile.any { !it.isFinite() } || profile.all { it == 0f }
+            }
         ) {
             return Decision.InvalidInput
         }
 
         val similarity = try {
-            OwnerVoiceEmbeddingEngine.cosineSimilarity(enrolledProfile, candidateEmbedding)
+            enrolledProfiles.map { profile ->
+                OwnerVoiceEmbeddingEngine.cosineSimilarity(profile, candidateEmbedding)
+            }.average().toFloat()
         } catch (_: IllegalArgumentException) {
             return Decision.InvalidInput
         }
