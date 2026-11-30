@@ -42,8 +42,9 @@ internal class VoskAudioRecordService(
     private val recognizerReleased = AtomicBoolean(false)
 
     init {
-        require(sampleRateHz == REQUIRED_SAMPLE_RATE) {
-            "Vosk audio capture requires 16 kHz"
+        if (sampleRateHz != REQUIRED_SAMPLE_RATE) {
+            closeRecognizerOnce()
+            throw IllegalArgumentException("Vosk audio capture requires 16 kHz")
         }
         val minBytes = AudioRecord.getMinBufferSize(
             sampleRateHz,
@@ -177,7 +178,7 @@ internal class VoskAudioRecordService(
                 if (!isInterrupted) {
                     val finalResult = runCatching { recognizer.finalResult }.getOrNull()
                     if (finalResult != null) {
-                        mainHandler.post { listener.onFinalResult(finalResult) }
+                        mainHandler.post { if (!closed.get()) listener.onFinalResult(finalResult) }
                     }
                 }
                 // Do not leave the last microphone frame in the worker's heap.
