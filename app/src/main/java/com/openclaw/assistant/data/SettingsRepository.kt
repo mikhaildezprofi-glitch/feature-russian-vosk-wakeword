@@ -476,6 +476,8 @@ class SettingsRepository(context: Context) {
 
         const val DEFAULT_OPENCLAW_WAKE_WORD = "hey claw"
         const val DEFAULT_HERMES_WAKE_WORD = "hey hermes"
+        const val DEFAULT_OPENCLAW_WAKE_WORD_RU = "эй кло"
+        const val DEFAULT_HERMES_WAKE_WORD_RU = "эй гермес"
         const val VOICE_TARGET_OPENCLAW = "openclaw"
         const val VOICE_TARGET_HERMES = "hermes"
         const val WAKE_SOUND_NONE = "none"
