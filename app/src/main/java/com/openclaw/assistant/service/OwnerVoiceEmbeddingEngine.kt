@@ -135,7 +135,7 @@ internal object OwnerVoiceProfileCodec {
         require(embeddings.isNotEmpty())
         val dimension = embeddings.first().size
         require(dimension > 0 && embeddings.all {
-            it.size == dimension && it.all(Float::isFinite)
+            it.size == dimension && it.all { value -> value.isFinite() }
         }) { "Voice profiles have invalid or inconsistent dimensions" }
         return MULTI_PROFILE_PREFIX + embeddings.joinToString(";") { encode(it) }
     }
