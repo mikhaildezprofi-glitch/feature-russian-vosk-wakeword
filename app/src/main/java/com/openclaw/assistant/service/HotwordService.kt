@@ -711,7 +711,6 @@ class HotwordService : Service(), VoskRecognitionListener {
             // Ensure speechService is safely stopped
             speechService?.let {
                 try {
-                    it.stop()
                     it.shutdown()
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to stop speech service", e)
