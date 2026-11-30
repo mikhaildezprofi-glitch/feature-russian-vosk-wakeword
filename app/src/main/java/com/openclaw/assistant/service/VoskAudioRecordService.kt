@@ -90,7 +90,6 @@ internal class VoskAudioRecordService(
         return true
     }
 
-    @Synchronized
     override fun close() {
         stop()
         recorder.release()
