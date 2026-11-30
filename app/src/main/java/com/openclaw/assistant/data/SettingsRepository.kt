@@ -58,6 +58,15 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_HOTWORD_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_HOTWORD_ENABLED, value).apply()
 
+    // Owner speaker embedding. Encrypted by EncryptedSharedPreferences; raw recordings are never stored.
+    var ownerVoiceProfile: String
+        get() = prefs.getString(KEY_OWNER_VOICE_PROFILE, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_OWNER_VOICE_PROFILE, value).apply()
+
+    fun clearOwnerVoiceProfile() {
+        prefs.edit().remove(KEY_OWNER_VOICE_PROFILE).apply()
+    }
+
     // Language of the offline Vosk wake-word model. English remains the default.
     var voskWakeLanguage: String
         get() = prefs.getString(KEY_VOSK_WAKE_LANGUAGE, VOSK_LANGUAGE_ENGLISH) ?: VOSK_LANGUAGE_ENGLISH
