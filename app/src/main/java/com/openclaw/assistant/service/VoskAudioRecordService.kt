@@ -115,13 +115,13 @@ internal class VoskAudioRecordService(
     ) : Thread("Vosk-AudioRecord") {
         override fun run() {
             var started = false
+            val buffer = ShortArray(frameSamples)
             try {
                 recorder.startRecording()
                 if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                     throw IOException("AudioRecord did not start")
                 }
                 started = true
-                val buffer = ShortArray(frameSamples)
                 while (!isInterrupted) {
                     val count = recorder.read(buffer, 0, buffer.size)
                     if (count < 0) throw IOException("AudioRecord read failed: $count")
@@ -157,6 +157,8 @@ internal class VoskAudioRecordService(
                         mainHandler.post { listener.onFinalResult(finalResult) }
                     }
                 }
+                // Do not leave the last microphone frame in the worker's heap.
+                buffer.fill(0)
                 synchronized(this@VoskAudioRecordService) {
                     if (worker === this) worker = null
                 }
