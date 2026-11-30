@@ -312,7 +312,7 @@ class OpenClawSession(
         }
 
         // Start speech recognition
-        startListening()
+        startListening(0L)
     }
     
     override fun onHide() {
@@ -416,7 +416,8 @@ class OpenClawSession(
      * This is diagnostic only: it never blocks a command or grants access.
      */
     private fun startListening(initialDelayMs: Long = 50L) {
-        if (ownerVoiceDiagnosticPending) {
+        val isWakeWordEntry = ownerVoiceDiagnosticPending
+        if (isWakeWordEntry) {
             ownerVoiceDiagnosticPending = false
             // Consume and release the recent Vosk audio even when no profile exists.
             val wakeSamples = OwnerVoiceAudioBuffer.consumePending()
@@ -430,7 +431,7 @@ class OpenClawSession(
                 // Start command recognition without waiting for model loading or
                 // speaker-embedding inference. The diagnostic is deliberately off
                 // the command-recognition critical path.
-                startSpeechRecognition(0L)
+                startSpeechRecognition(0L, playReadyTone = false)
                 ownerVoiceDiagnosticJob = scope.launch {
                     var candidate: FloatArray? = null
                     try {
@@ -481,14 +482,22 @@ class OpenClawSession(
                 Log.w(TAG, "Saved owner voice profile is invalid; skipping diagnostic")
             } else if (enrolledProfiles != null) {
                 Log.d(TAG, "Insufficient recent Vosk speech for owner diagnostic; skipping without delay")
-                startSpeechRecognition(0L)
+                startSpeechRecognition(0L, playReadyTone = false)
                 return
             }
         }
-        startSpeechRecognition(initialDelayMs)
+        // The first command begins immediately after wake-word handoff. Avoid
+        // a ready beep here: it can overlap and mask the first spoken syllable.
+        startSpeechRecognition(
+            if (isWakeWordEntry) 0L else initialDelayMs,
+            playReadyTone = !isWakeWordEntry
+        )
     }
 
-    private fun startSpeechRecognition(initialDelayMs: Long = 50L) {
+    private fun startSpeechRecognition(
+        initialDelayMs: Long = 50L,
+        playReadyTone: Boolean = true
+    ) {
         Log.d(TAG, "startListening() called, currentState=${currentState.value}, listeningJob=${listeningJob}, speakingJob=${speakingJob}")
         listeningJob?.cancel()
         acquireWakeLock()
@@ -539,7 +548,7 @@ class OpenClawSession(
                             is SpeechResult.Ready -> {
                                 Log.d(TAG, "SpeechResult.Ready received, transitioning to LISTENING")
                                 currentState.value = AssistantState.LISTENING
-                                playTone(android.media.ToneGenerator.TONE_PROP_BEEP)
+                                if (playReadyTone) playTone(android.media.ToneGenerator.TONE_PROP_BEEP)
                             }
                             is SpeechResult.Processing -> {
                                 // No sound here - thinking ACK sound will play when AI starts processing
