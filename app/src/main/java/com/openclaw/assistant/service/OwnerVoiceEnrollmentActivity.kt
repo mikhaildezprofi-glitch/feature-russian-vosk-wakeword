@@ -122,6 +122,13 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
                             }
                         }
                         if (profileExists) {
+                            Button(
+                                onClick = { verifySample() },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(stringResource(R.string.owner_voice_test_profile))
+                            }
                             OutlinedButton(
                                 onClick = { deleteProfile() },
                                 enabled = !busy,
@@ -234,6 +241,32 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
                 R.string.owner_voice_enroll_error,
                 error.message ?: error.javaClass.simpleName
             )
+        }
+    }
+
+    private fun verifySample() {
+        if (busy || !profileExists) return
+        lifecycleScope.launch {
+            busy = true
+            status = getString(R.string.owner_voice_test_prompt)
+            try {
+                val modelEngine = ensureEngine()
+                val samples = withContext(Dispatchers.IO) { captureFourSeconds() }
+                val probe = withContext(Dispatchers.Default) {
+                    modelEngine.computeEmbedding(samples)
+                }
+                val enrolled = OwnerVoiceProfileCodec.decode(settings.ownerVoiceProfile)
+                    ?: throw IOException("Saved voice profile is missing or damaged")
+                val similarity = OwnerVoiceEmbeddingEngine.cosineSimilarity(enrolled, probe)
+                status = getString(R.string.owner_voice_similarity, similarity)
+            } catch (error: Exception) {
+                status = getString(
+                    R.string.owner_voice_enroll_error,
+                    error.message ?: error.javaClass.simpleName
+                )
+            } finally {
+                busy = false
+            }
         }
     }
 
