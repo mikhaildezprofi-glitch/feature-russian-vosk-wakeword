@@ -90,14 +90,19 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
         tts.setSpeechRate(settings.ttsSpeed)
         tts.setPitch(1.0f)
         
-        // Try to select high-quality voice
+        // Prefer the user's explicitly selected voice when it is still
+        // available for the active language; otherwise retain automatic selection.
         try {
             val targetLang = tts.language?.language
             val voices = tts.voices
-            val bestVoice = voices?.filter { it.locale.language == targetLang }
-                ?.firstOrNull { !it.isNetworkConnectionRequired }
+            val selectedVoice = voices?.firstOrNull {
+                it.name == settings.ttsVoiceName && it.locale.language == targetLang
+            }
+            val bestVoice = selectedVoice
+                ?: voices?.filter { it.locale.language == targetLang }
+                    ?.firstOrNull { !it.isNetworkConnectionRequired }
                 ?: voices?.firstOrNull { it.locale.language == targetLang }
-            
+
             bestVoice?.let { tts.voice = it }
         } catch (e: Exception) {
             Log.w(TAG, "Error selecting voice: ${e.message}")
