@@ -1076,4 +1076,7 @@
     <string name="owner_voice_security_notice">Only the encrypted speaker profile is retained. Raw recordings are discarded. A voice match alone cannot prevent replayed or synthesized audio.</string>
     <string name="owner_voice_enroll_button">Register / update owner voice</string>
     <string name="owner_voice_enroll_status">A local voice profile can be prepared here. Command blocking will be enabled only after live verification and replay testing are complete.</string>
+    <string name="owner_voice_test_profile">Test registered voice</string>
+    <string name="owner_voice_test_prompt">Speak naturally for four seconds to test the saved profile.</string>
+    <string name="owner_voice_similarity">Similarity score: %.3f. This is a diagnostic only, not an access-control decision.</string>
 </resources>
