@@ -18,11 +18,17 @@ internal object OwnerVoiceAudioBuffer {
 
     @Synchronized
     fun clear() {
+        discardLiveFrames()
+        pendingWakeSamples?.fill(0)
+        pendingWakeSamples = null
+    }
+
+    /** Clear only the live rolling window while preserving a frozen wake snapshot. */
+    @Synchronized
+    fun discardLiveFrames() {
         frames.forEach { it.fill(0) }
         frames.clear()
         bufferedSamples = 0
-        pendingWakeSamples?.fill(0)
-        pendingWakeSamples = null
     }
 
     @Synchronized
