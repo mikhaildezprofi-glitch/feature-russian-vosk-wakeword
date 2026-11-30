@@ -33,7 +33,9 @@ internal object OwnerVoiceVerificationPolicy {
         if (candidateEmbedding == null || candidateEmbedding.isEmpty() ||
             enrolledProfile.size != candidateEmbedding.size ||
             enrolledProfile.any { !it.isFinite() } ||
-            candidateEmbedding.any { !it.isFinite() }
+            candidateEmbedding.any { !it.isFinite() } ||
+            enrolledProfile.all { it == 0f } ||
+            candidateEmbedding.all { it == 0f }
         ) {
             return Decision.InvalidInput
         }
