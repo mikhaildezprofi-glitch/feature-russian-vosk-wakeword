@@ -58,33 +58,7 @@ class SpeechRecognizerManager(private val context: Context) {
 
         // Always destroy and recreate recognizer to avoid race condition
         // between awaitClose cancel() and new startListening()
-        val currentRecognizer = withContext(Dispatchers.Main) {
-            recognizer?.let { previous ->
-                android.util.Log.d("SpeechRecognizerManager", "Destroying previous recognizer before recreation")
-                releaseRecognizerOnMain(previous)
-            }
-            val recognitionContext = recognitionContext()
-            val created = if (SpeechRecognizer.isRecognitionAvailable(recognitionContext)) {
-                SpeechRecognizer.createSpeechRecognizer(recognitionContext).also {
-                    android.util.Log.d("SpeechRecognizerManager", "Created new recognizer instance")
-                }
-            } else {
-                null
-            }
-            recognizer = created
-            created
-        }
-
-        if (currentRecognizer == null) {
-            android.util.Log.e("SpeechRecognizerManager", "Failed to create recognizer, sending error")
-            trySend(SpeechResult.Error(context.getString(com.openclaw.assistant.R.string.error_speech_client)))
-            close()
-            return@callbackFlow
-        }
-
-        android.util.Log.d("SpeechRecognizerManager", "Setting recognition listener on recognizer")
-        withContext(Dispatchers.Main) {
-            currentRecognizer.setRecognitionListener(object : RecognitionListener {
+        val recognitionListener = object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 android.util.Log.d("SpeechRecognizerManager", "onReadyForSpeech: recognizer is ready for input")
                 trySend(SpeechResult.Ready)
@@ -151,7 +125,31 @@ class SpeechRecognizerManager(private val context: Context) {
             }
 
             override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
+        }
+
+        val currentRecognizer = withContext(Dispatchers.Main) {
+            recognizer?.let { previous ->
+                android.util.Log.d("SpeechRecognizerManager", "Destroying previous recognizer before recreation")
+                releaseRecognizerOnMain(previous)
+            }
+            val recognitionContext = recognitionContext()
+            val created = if (SpeechRecognizer.isRecognitionAvailable(recognitionContext)) {
+                SpeechRecognizer.createSpeechRecognizer(recognitionContext).also {
+                    android.util.Log.d("SpeechRecognizerManager", "Created new recognizer instance")
+                }
+            } else {
+                null
+            }
+            recognizer = created
+            created?.setRecognitionListener(recognitionListener)
+            created
+        }
+
+        if (currentRecognizer == null) {
+            android.util.Log.e("SpeechRecognizerManager", "Failed to create recognizer, sending error")
+            trySend(SpeechResult.Error(context.getString(com.openclaw.assistant.R.string.error_speech_client)))
+            close()
+            return@callbackFlow
         }
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
