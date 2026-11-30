@@ -1711,6 +1711,30 @@ fun SettingsScreen(
                             color = Color.Gray
                         )
 
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                stringResource(R.string.owner_voice_enroll_status),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.Gray
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            context,
+                                            com.openclaw.assistant.service.OwnerVoiceEnrollmentActivity::class.java
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(stringResource(R.string.owner_voice_enroll_button))
+                            }
+                        }
+
                         HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), thickness = 0.5.dp)
 
                         Row(
