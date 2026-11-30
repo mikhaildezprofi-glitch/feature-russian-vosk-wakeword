@@ -184,8 +184,8 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
     private fun saveProfile() {
         if (busy || embeddings.size != REQUIRED_SAMPLES) return
         try {
-            val template = OwnerVoiceEmbeddingEngine.averageAndNormalize(embeddings)
-            settings.ownerVoiceProfile = OwnerVoiceProfileCodec.encode(template)
+            // Keep each enrollment recording as its own reference template.
+            settings.ownerVoiceProfile = OwnerVoiceProfileCodec.encodeProfiles(embeddings)
             embeddings.clear()
             sampleCount = 0
             profileExists = true
@@ -209,9 +209,11 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
                 val probe = withContext(Dispatchers.Default) {
                     modelEngine.computeEmbedding(samples)
                 }
-                val enrolled = OwnerVoiceProfileCodec.decode(settings.ownerVoiceProfile)
+                val enrolled = OwnerVoiceProfileCodec.decodeProfiles(settings.ownerVoiceProfile)
                     ?: throw IOException("Saved voice profile is missing or damaged")
-                val similarity = OwnerVoiceEmbeddingEngine.cosineSimilarity(enrolled, probe)
+                val similarity = enrolled.map {
+                    OwnerVoiceEmbeddingEngine.cosineSimilarity(it, probe)
+                }.average().toFloat()
                 status = getString(R.string.owner_voice_similarity, similarity)
             } catch (error: Exception) {
                 status = getString(
