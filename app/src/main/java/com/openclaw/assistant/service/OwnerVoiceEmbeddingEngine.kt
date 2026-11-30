@@ -112,17 +112,44 @@ internal class OwnerVoiceEmbeddingEngine(modelFile: File) : Closeable {
     }
 }
 
-/** Compact text codec; callers store this only in encrypted app preferences. */
+/**
+ * Versioned compact codec. New profiles retain one independent embedding per
+ * enrollment recording. Legacy single-vector profiles remain readable.
+ */
 internal object OwnerVoiceProfileCodec {
+    private const val MULTI_PROFILE_PREFIX = "v2|"
+
     fun encode(embedding: FloatArray): String {
         require(embedding.isNotEmpty() && embedding.all { it.isFinite() })
         return embedding.joinToString(",") { it.toString() }
     }
 
     fun decode(encoded: String): FloatArray? {
-        if (encoded.isBlank()) return null
+        if (encoded.isBlank() || encoded.startsWith(MULTI_PROFILE_PREFIX)) return null
         val values = encoded.split(',').map { it.toFloatOrNull() ?: return null }
         if (values.isEmpty() || values.any { !it.isFinite() }) return null
         return values.toFloatArray()
+    }
+
+    fun encodeProfiles(embeddings: List<FloatArray>): String {
+        require(embeddings.isNotEmpty())
+        val dimension = embeddings.first().size
+        require(dimension > 0 && embeddings.all {
+            it.size == dimension && it.all(Float::isFinite)
+        }) { "Voice profiles have invalid or inconsistent dimensions" }
+        return MULTI_PROFILE_PREFIX + embeddings.joinToString(";") { encode(it) }
+    }
+
+    fun decodeProfiles(encoded: String): List<FloatArray>? {
+        if (encoded.isBlank()) return null
+        if (!encoded.startsWith(MULTI_PROFILE_PREFIX)) {
+            return decode(encoded)?.let { listOf(it) }
+        }
+        val payload = encoded.removePrefix(MULTI_PROFILE_PREFIX)
+        if (payload.isBlank()) return null
+        val profiles = payload.split(';').map { decode(it) ?: return null }
+        val dimension = profiles.firstOrNull()?.size ?: return null
+        if (dimension == 0 || profiles.any { it.size != dimension }) return null
+        return profiles
     }
 }
