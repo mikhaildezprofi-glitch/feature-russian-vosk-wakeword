@@ -303,7 +303,10 @@ fun SettingsScreen(
 
     // TTS Engines
     var ttsEngine by rememberSaveable { mutableStateOf(settings.ttsEngine) }
-    
+    var ttsVoiceName by rememberSaveable { mutableStateOf(settings.ttsVoiceName) }
+    var showVoiceMenu by rememberSaveable { mutableStateOf(false) }
+    var availableVoices by remember { mutableStateOf<List<com.openclaw.assistant.speech.TTSEngineUtils.VoiceInfo>>(emptyList()) }
+
     // TTS Settings
     var ttsType by rememberSaveable { mutableStateOf(settings.ttsType) }
     var showTtsTypeMenu by rememberSaveable { mutableStateOf(false) }
@@ -384,6 +387,20 @@ fun SettingsScreen(
 
     LaunchedEffect(Unit) {
         availableEngines = com.openclaw.assistant.speech.TTSEngineUtils.getAvailableEngines(context)
+    }
+
+    LaunchedEffect(ttsEngine, speechLanguage, ttsType) {
+        if (ttsType == SettingsRepository.TTS_TYPE_LOCAL) {
+            availableVoices = runCatching {
+                com.openclaw.assistant.speech.TTSEngineUtils.getAvailableVoices(
+                    context = context,
+                    engineName = ttsEngine,
+                    languageTag = speechLanguage
+                )
+            }.getOrDefault(emptyList())
+        } else {
+            availableVoices = emptyList()
+        }
     }
 
     // Fetch agent list on screen open if already connected
@@ -503,6 +520,7 @@ fun SettingsScreen(
                                 settings.ttsEnabled = ttsEnabled
                                 settings.ttsSpeed = ttsSpeed
                                 settings.ttsEngine = ttsEngine
+                                settings.ttsVoiceName = ttsVoiceName
                                 settings.ttsType = ttsType
                                 settings.elevenLabsApiKey = elevenLabsApiKey
                                 settings.elevenLabsVoiceId = elevenLabsVoiceId
@@ -1281,7 +1299,7 @@ fun SettingsScreen(
                             else -> {
                                 // System TTS - show engine selection
                                 Spacer(modifier = Modifier.height(16.dp))
-                                
+
                                 ExposedDropdownMenuBox(
                                     expanded = showEngineMenu,
                                     onExpandedChange = { showEngineMenu = it }
@@ -1309,6 +1327,7 @@ fun SettingsScreen(
                                             text = { Text(stringResource(R.string.tts_engine_auto)) },
                                             onClick = {
                                                 ttsEngine = ""
+                                                ttsVoiceName = ""
                                                 showEngineMenu = false
                                             },
                                             leadingIcon = {
@@ -1323,6 +1342,7 @@ fun SettingsScreen(
                                                 text = { Text(engine.label) },
                                                 onClick = {
                                                     ttsEngine = engine.name
+                                                    ttsVoiceName = ""
                                                     showEngineMenu = false
                                                 },
                                                 leadingIcon = {
@@ -1334,10 +1354,61 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                            }
-                        }
 
-                        // Voice Speed (All providers except ElevenLabs which has its own speed setting)
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                ExposedDropdownMenuBox(
+                                    expanded = showVoiceMenu,
+                                    onExpandedChange = { showVoiceMenu = it }
+                                ) {
+                                    val selectedVoiceLabel = if (ttsVoiceName.isBlank()) {
+                                        stringResource(R.string.tts_voice_auto)
+                                    } else {
+                                        availableVoices.firstOrNull { it.name == ttsVoiceName }?.label ?: ttsVoiceName
+                                    }
+
+                                    OutlinedTextField(
+                                        value = selectedVoiceLabel,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text(stringResource(R.string.tts_voice_label)) },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showVoiceMenu) },
+                                        modifier = Modifier.fillMaxWidth().menuAnchor()
+                                    )
+
+                                    ExposedDropdownMenu(
+                                        expanded = showVoiceMenu,
+                                        onDismissRequest = { showVoiceMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.tts_voice_auto)) },
+                                            onClick = {
+                                                ttsVoiceName = ""
+                                                showVoiceMenu = false
+                                            },
+                                            leadingIcon = {
+                                                if (ttsVoiceName.isBlank()) {
+                                                    Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                }
+                                            }
+                                        )
+                                        availableVoices.forEach { voice ->
+                                            DropdownMenuItem(
+                                                text = { Text(voice.label) },
+                                                onClick = {
+                                                    ttsVoiceName = voice.name
+                                                    showVoiceMenu = false
+                                                },
+                                                leadingIcon = {
+                                                    if (ttsVoiceName == voice.name) {
+                                                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+// Voice Speed (All providers except ElevenLabs which has its own speed setting)
                         if (ttsType != SettingsRepository.TTS_TYPE_ELEVENLABS) {
                             Spacer(modifier = Modifier.height(16.dp))
                             Row(
