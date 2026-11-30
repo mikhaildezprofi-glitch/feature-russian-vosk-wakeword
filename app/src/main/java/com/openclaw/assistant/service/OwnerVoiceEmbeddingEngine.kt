@@ -23,6 +23,17 @@ internal class OwnerVoiceEmbeddingEngine(modelFile: File) : Closeable {
         )
     )
 
+    /**
+     * Accepts PCM16 frames directly from VoskAudioRecordService without
+     * creating a second microphone capture path.
+     */
+    fun computeEmbedding(samples: ShortArray, sampleRate: Int = SAMPLE_RATE): FloatArray {
+        return computeEmbedding(
+            FloatArray(samples.size) { index -> samples[index] / PCM16_SCALE },
+            sampleRate
+        )
+    }
+
     fun computeEmbedding(samples: FloatArray, sampleRate: Int = SAMPLE_RATE): FloatArray {
         require(sampleRate == SAMPLE_RATE) { "Owner voice audio must be 16 kHz mono PCM" }
         require(samples.size >= MIN_SAMPLES) { "Record at least two seconds of clear speech" }
@@ -48,6 +59,7 @@ internal class OwnerVoiceEmbeddingEngine(modelFile: File) : Closeable {
     companion object {
         const val SAMPLE_RATE = 16_000
         const val MIN_SAMPLES = SAMPLE_RATE * 2
+        private const val PCM16_SCALE = 32768.0f
 
         fun averageAndNormalize(embeddings: List<FloatArray>): FloatArray {
             require(embeddings.isNotEmpty()) { "At least one voice sample is required" }
