@@ -418,17 +418,20 @@ class OpenClawSession(
     private fun startListening(initialDelayMs: Long = 50L) {
         if (ownerVoiceDiagnosticPending) {
             ownerVoiceDiagnosticPending = false
+            // Consume and release the recent Vosk audio even when no profile exists.
+            val wakeSamples = OwnerVoiceAudioBuffer.consumePending()
             val encodedProfile = settings.ownerVoiceProfile
             val enrolledProfile = OwnerVoiceProfileCodec.decode(encodedProfile)
-            if (enrolledProfile != null) {
+
+            if (enrolledProfile != null && wakeSamples != null &&
+                wakeSamples.size >= OwnerVoiceEmbeddingEngine.MIN_SAMPLES
+            ) {
                 ownerVoiceDiagnosticJob?.cancel()
                 acquireWakeLock()
-                sendPauseBroadcast()
                 currentState.value = AssistantState.PROCESSING
-                displayText.value = context.getString(R.string.owner_voice_live_check_prompt)
+                displayText.value = ""
                 ownerVoiceDiagnosticJob = scope.launch {
                     try {
-                        delay(initialDelayMs)
                         val modelFile = withContext(Dispatchers.IO) {
                             OwnerVoiceModelManager.ensureModel(context.filesDir)
                         }
@@ -436,37 +439,41 @@ class OpenClawSession(
                             OwnerVoiceEmbeddingEngine(modelFile)
                         }
                         try {
-                            val samples = withContext(Dispatchers.IO) {
-                                OwnerVoiceAudioRecorder.capture()
-                            }
                             val candidate = withContext(Dispatchers.Default) {
-                                engine.computeEmbedding(samples)
+                                engine.computeEmbedding(wakeSamples)
                             }
-                            val similarity = OwnerVoiceEmbeddingEngine.cosineSimilarity(
+                            when (val decision = OwnerVoiceVerificationPolicy.evaluate(
                                 enrolledProfile,
-                                candidate
-                            )
-                            Log.i(TAG, "Owner voice diagnostic similarity=$similarity")
-                            displayText.value = context.getString(
-                                R.string.owner_voice_live_check_result,
-                                similarity
-                            )
-                            delay(1200L)
+                                candidate,
+                                OwnerVoiceVerificationPolicy.PROVISIONAL_THRESHOLD
+                            )) {
+                                is OwnerVoiceVerificationPolicy.Decision.Accepted ->
+                                    Log.i(TAG, "Provisional owner voice match; similarity=${decision.similarity}")
+                                is OwnerVoiceVerificationPolicy.Decision.Rejected ->
+                                    Log.i(TAG, "Provisional owner voice non-match; similarity=${decision.similarity}")
+                                else ->
+                                    Log.w(TAG, "Owner voice diagnostic returned $decision")
+                            }
                         } finally {
-                            withContext(Dispatchers.IO) { engine.close() }
+                            withContext(NonCancellable + Dispatchers.IO) { engine.close() }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        Log.w(TAG, "Owner voice diagnostic failed; continuing without access control", error)
-                        displayText.value = context.getString(R.string.owner_voice_live_check_failed)
-                        delay(1200L)
+                        Log.w(TAG, "Silent owner voice diagnostic failed; continuing without access control", error)
                     }
-                    startSpeechRecognition(100L)
+                    // Diagnostic result never gates commands. Start ASR immediately.
+                    startSpeechRecognition(0L)
                 }
                 return
-            } else if (encodedProfile.isNotBlank()) {
+            } else if (encodedProfile.isNotBlank() && enrolledProfile == null) {
                 Log.w(TAG, "Saved owner voice profile is invalid; skipping diagnostic")
+            } else if (enrolledProfile != null) {
+                Log.d(TAG, "Insufficient recent Vosk speech for owner diagnostic; skipping without delay")
+            }
+            if (enrolledProfile != null) {
+                startSpeechRecognition(0L)
+                return
             }
         }
         startSpeechRecognition(initialDelayMs)
