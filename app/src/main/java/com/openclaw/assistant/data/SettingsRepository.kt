@@ -460,6 +460,9 @@ class SettingsRepository(context: Context) {
         const val WAKE_WORD_COMPUTER = "computer"
         const val WAKE_WORD_CUSTOM = "custom"
 
+        const val VOSK_LANGUAGE_ENGLISH = "en"
+        const val VOSK_LANGUAGE_RUSSIAN = "ru"
+
         const val DEFAULT_OPENCLAW_WAKE_WORD = "hey claw"
         const val DEFAULT_HERMES_WAKE_WORD = "hey hermes"
         const val VOICE_TARGET_OPENCLAW = "openclaw"
