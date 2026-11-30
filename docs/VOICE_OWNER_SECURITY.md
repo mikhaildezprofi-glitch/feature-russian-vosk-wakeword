@@ -33,7 +33,9 @@ References:
 
 ### Current implementation boundary
 
-The runtime, model downloader, embedding extraction wrapper, profile codec, and encrypted preference slot are present in the feature branch. Enrollment UI, live microphone integration, verification gating, anti-replay/liveness checks, and device-calibrated thresholds are not implemented yet. Do not enable owner-only mode until those parts are complete and tested.
+The runtime, checksum-pinned model downloader, embedding extraction wrapper, profile codec, encrypted preference slot, and foreground enrollment screen are present in the feature branch. Enrollment captures three separate four-second samples while the hotword service is stopped, computes embeddings locally, discards raw PCM, and stores only the normalized profile in encrypted preferences.
+
+Live microphone integration, verification gating before command forwarding, anti-replay/liveness checks, and device-calibrated thresholds are not implemented yet. The enrollment screen explicitly tells the user that owner verification is not active. Do not enable owner-only mode until those parts are complete and tested.
 
 ### Enrollment
 
