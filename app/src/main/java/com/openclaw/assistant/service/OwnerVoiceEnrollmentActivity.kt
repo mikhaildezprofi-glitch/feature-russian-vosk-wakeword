@@ -2,9 +2,6 @@ package com.openclaw.assistant.service
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,7 +33,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import kotlin.math.sqrt
 
 /**
  * Explicit, foreground-only enrollment flow. The hotword service is stopped
@@ -160,7 +156,7 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
             try {
                 val modelEngine = ensureEngine()
                 status = getString(R.string.owner_voice_recording_prompt, sampleCount + 1)
-                val samples = withContext(Dispatchers.IO) { captureFourSeconds() }
+                val samples = withContext(Dispatchers.IO) { OwnerVoiceAudioRecorder.capture() }
                 val embedding = withContext(Dispatchers.Default) {
                     modelEngine.computeEmbedding(samples)
                 }
@@ -184,48 +180,6 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
         ).also { engine = it }
     }
 
-    private fun captureFourSeconds(): FloatArray {
-        val sampleRate = OwnerVoiceEmbeddingEngine.SAMPLE_RATE
-        val minBuffer = AudioRecord.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        if (minBuffer <= 0) throw IOException("AudioRecord returned invalid buffer size")
-
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            sampleRate,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuffer, sampleRate * 2)
-        )
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
-            throw IOException("Microphone could not be initialized")
-        }
-
-        val pcm = ShortArray(sampleRate * RECORD_SECONDS)
-        try {
-            recorder.startRecording()
-            var offset = 0
-            while (offset < pcm.size) {
-                val count = recorder.read(pcm, offset, pcm.size - offset)
-                if (count <= 0) throw IOException("Microphone read failed: $count")
-                offset += count
-            }
-        } finally {
-            runCatching {
-                if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
-            }
-            recorder.release()
-        }
-
-        val samples = FloatArray(pcm.size) { pcm[it] / 32768.0f }
-        val rms = sqrt(samples.sumOf { it.toDouble() * it.toDouble() } / samples.size).toFloat()
-        if (rms < MIN_RMS) throw IOException("Recording is too quiet; try again closer to the phone")
-        return samples
-    }
 
     private fun saveProfile() {
         if (busy || embeddings.size != REQUIRED_SAMPLES) return
