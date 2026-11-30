@@ -15,6 +15,7 @@ import java.lang.ref.WeakReference
 import java.util.Locale
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 
 /**
  * Speech Recognition Manager
@@ -60,14 +61,9 @@ class SpeechRecognizerManager(private val context: Context) {
         // Always destroy and recreate recognizer to avoid race condition
         // between awaitClose cancel() and new startListening()
         withContext(Dispatchers.Main) {
-            if (recognizer != null) {
+            recognizer?.let { previous ->
                 android.util.Log.d("SpeechRecognizerManager", "Destroying previous recognizer before recreation")
-                try {
-                    recognizer?.destroy()
-                } catch (e: Exception) {
-                    android.util.Log.w("SpeechRecognizerManager", "Failed to destroy previous recognizer", e)
-                }
-                recognizer = null
+                releaseRecognizerOnMain(previous)
             }
             val recognitionContext = recognitionContext()
             if (SpeechRecognizer.isRecognitionAvailable(recognitionContext)) {
@@ -182,8 +178,7 @@ class SpeechRecognizerManager(private val context: Context) {
 
         awaitClose {
             android.util.Log.d("SpeechRecognizerManager", "awaitClose: flow closing, destroying recognizer")
-            releaseRecognizer(currentRecognizer, cancel = true)
-            if (recognizer === currentRecognizer) recognizer = null
+            releaseRecognizer(currentRecognizer)
         }
     }
 
@@ -198,9 +193,7 @@ class SpeechRecognizerManager(private val context: Context) {
      * Completely destroy the recognizer resources
      */
     fun destroy() {
-        val currentRecognizer = recognizer
-        recognizer = null
-        currentRecognizer?.let { releaseRecognizer(it, cancel = true) }
+        recognizer?.let { releaseRecognizer(it) }
     }
 
     /**
@@ -209,19 +202,31 @@ class SpeechRecognizerManager(private val context: Context) {
      * replacement recognizer can open the microphone before the previous one
      * has released it.
      */
-    private fun releaseRecognizer(target: SpeechRecognizer, cancel: Boolean) {
-        val cleanup = {
-            try {
-                if (cancel) target.cancel()
-                target.destroy()
-            } catch (e: Exception) {
-                android.util.Log.w("SpeechRecognizerManager", "Recognizer cleanup failed", e)
+    private fun releaseRecognizer(target: SpeechRecognizer) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            releaseRecognizerOnMain(target)
+        } else {
+            // Do not let a replacement recognizer open the microphone while
+            // cancellation/destruction of the previous instance is still queued.
+            runBlocking(Dispatchers.Main.immediate) {
+                releaseRecognizerOnMain(target)
             }
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            cleanup()
-        } else {
-            mainHandler.post { cleanup() }
+    }
+
+    /** Must only be called on the main thread. */
+    private fun releaseRecognizerOnMain(target: SpeechRecognizer) {
+        if (recognizer !== target) return
+        recognizer = null
+        try {
+            target.cancel()
+        } catch (e: Exception) {
+            android.util.Log.w("SpeechRecognizerManager", "Recognizer cancel failed", e)
+        }
+        try {
+            target.destroy()
+        } catch (e: Exception) {
+            android.util.Log.w("SpeechRecognizerManager", "Recognizer destroy failed", e)
         }
     }
 }
