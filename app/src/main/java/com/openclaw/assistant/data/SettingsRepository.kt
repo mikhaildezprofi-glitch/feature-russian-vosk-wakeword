@@ -126,11 +126,22 @@ class SettingsRepository(context: Context) {
         return getWakeWordTargets().map { it.phrase }.distinct()
     }
 
-    fun getWakeWordTargets(): List<WakeWordTarget> {
+    fun getWakeWordTargets(language: String = VOSK_LANGUAGE_ENGLISH): List<WakeWordTarget> {
         ensureDualWakeWordsMigrated()
+        val openClawPhrase = openClawWakeWord
+        val hermesPhrase = hermesWakeWord
+        val useRussianDefaults = language == VOSK_LANGUAGE_RUSSIAN
         return listOf(
-            WakeWordTarget(openClawWakeWord, VOICE_TARGET_OPENCLAW, openClawWakeSound),
-            WakeWordTarget(hermesWakeWord, VOICE_TARGET_HERMES, hermesWakeSound)
+            WakeWordTarget(
+                if (useRussianDefaults && openClawPhrase == DEFAULT_OPENCLAW_WAKE_WORD) DEFAULT_OPENCLAW_WAKE_WORD_RU else openClawPhrase,
+                VOICE_TARGET_OPENCLAW,
+                openClawWakeSound
+            ),
+            WakeWordTarget(
+                if (useRussianDefaults && hermesPhrase == DEFAULT_HERMES_WAKE_WORD) DEFAULT_HERMES_WAKE_WORD_RU else hermesPhrase,
+                VOICE_TARGET_HERMES,
+                hermesWakeSound
+            )
         ).filter { it.phrase.isNotBlank() }
     }
 
