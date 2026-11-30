@@ -1649,6 +1649,52 @@ fun SettingsScreen(
                             )
                         }
 
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        ExposedDropdownMenuBox(
+                            expanded = showVoskLanguageMenu,
+                            onExpandedChange = { showVoskLanguageMenu = it }
+                        ) {
+                            val selectedVoskLanguageLabel = when (voskWakeLanguage) {
+                                SettingsRepository.VOSK_LANGUAGE_RUSSIAN -> stringResource(R.string.vosk_language_russian)
+                                else -> stringResource(R.string.vosk_language_english)
+                            }
+                            OutlinedTextField(
+                                value = selectedVoskLanguageLabel,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text(stringResource(R.string.vosk_language_label)) },
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = showVoskLanguageMenu)
+                                },
+                                modifier = Modifier.fillMaxWidth().menuAnchor()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = showVoskLanguageMenu,
+                                onDismissRequest = { showVoskLanguageMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.vosk_language_english)) },
+                                    onClick = {
+                                        voskWakeLanguage = SettingsRepository.VOSK_LANGUAGE_ENGLISH
+                                        showVoskLanguageMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.vosk_language_russian)) },
+                                    onClick = {
+                                        voskWakeLanguage = SettingsRepository.VOSK_LANGUAGE_RUSSIAN
+                                        showVoskLanguageMenu = false
+                                    }
+                                )
+                            }
+                        }
+                        Text(
+                            stringResource(R.string.vosk_language_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.Gray
+                        )
+
                         HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), thickness = 0.5.dp)
 
                         Row(
