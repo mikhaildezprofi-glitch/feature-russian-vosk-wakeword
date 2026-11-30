@@ -35,7 +35,7 @@ References:
 
 The runtime, checksum-pinned model downloader, embedding extraction wrapper, profile codec, encrypted preference slot, and foreground enrollment screen are present in the feature branch. Enrollment captures three separate four-second samples while the hotword service is stopped, computes one normalized embedding per recording, discards and clears raw PCM after each embedding is computed, and stores all three independent reference embeddings in encrypted preferences. The versioned profile codec also reads legacy single-vector profiles. Enrollment uses the dedicated `OwnerVoiceAudioRecorder` while the hotword service is stopped. Runtime candidate audio comes from the same app-owned `AudioRecord` PCM frames consumed by Vosk, through the short-lived in-memory window described below. Neither path writes raw recordings to disk.
 
-A pure `OwnerVoiceVerificationPolicy` decision component and unit tests now cover missing profiles, missing/invalid calibration thresholds, malformed embeddings, acceptance, and rejection. It intentionally has no built-in threshold and is not connected to command routing. This prevents a guessed similarity score from silently becoming an authentication rule.
+A pure `OwnerVoiceVerificationPolicy` decision component and unit tests now cover missing profiles, missing/invalid calibration thresholds, malformed embeddings, acceptance, and rejection. The runtime supplies `0.70` as an explicitly provisional diagnostic threshold; it is not device-calibrated and is not connected to command routing. This prevents a guessed similarity score from silently becoming an authentication rule.
 
 The hotword service uses `VoskAudioRecordService`, an app-owned `AudioRecord` loop, and its frame observer now feeds a rolling four-second in-memory PCM window from the exact audio Vosk consumes. At wake-word detection the window is frozen before the microphone is released, so the diagnostic check does not open a second recorder, ask the user to repeat a phrase, or consume the beginning of the command. If the window contains enough audio, `OpenClawSession` computes a local embedding and compares it with each encrypted enrollment reference and uses the mean cosine similarity with a provisional threshold of `0.70`. The check is silent: no prompt, score, or result is shown. There is no artificial post-check delay; command recognition starts as soon as the local comparison finishes. If the buffer is too short or model/embedding work fails, the check is skipped and command recognition starts anyway. The threshold is only a medium starter value, not calibrated on the Samsung Galaxy S23 FE. Accepted and rejected diagnostic outcomes are logged but neither grants access nor blocks commands. Device calibration, command-routing gating, and anti-replay/liveness checks remain unimplemented. Do not enable owner-only mode until those parts are complete and tested.
 
@@ -44,7 +44,7 @@ The hotword service uses `VoskAudioRecordService`, an app-owned `AudioRecord` lo
 - Require an explicit owner-initiated enrollment flow.
 - Capture several short samples in different natural speaking conditions.
 - Reject samples that are too short, clipped, silent, or noisy.
-- Compute multiple speaker embeddings and store a normalized aggregate/template.
+- Compute and store a separate normalized speaker embedding for each enrollment recording; compare the live candidate against all retained references.
 - Store only the derived speaker template and enrollment metadata; do not retain raw recordings.
 - Protect the template at rest using Android Keystore-backed encryption.
 - Provide explicit re-enrollment and deletion controls.
@@ -70,8 +70,8 @@ Speaker embeddings alone are not proof of liveness. A recording or synthesized i
 1. Finish and validate the existing Russian Vosk model path.
 2. Audit TTS voice selection and native Android voice enumeration.
 3. Add a standalone speaker-verification module and model downloader with checksum verification.
-4. Replace Vosk's internally-owned `SpeechService` capture with the app-owned `AudioRecord` loop. This is implemented; its optional PCM observer is available but not yet connected to the embedding engine.
-5. Complete the owner-voice flow. Enrollment, encrypted profile storage, and post-wake-word diagnostic comparison are implemented; calibrated decisions and fail-closed command routing remain outstanding.
+4. Replace Vosk's internally-owned `SpeechService` capture with the app-owned `AudioRecord` loop. This is implemented; its PCM observer feeds the rolling candidate window used by the post-wake diagnostic.
+5. Complete the owner-voice flow. Enrollment, encrypted multi-reference profile storage, transient-audio clearing, and post-wake-word diagnostic comparison are implemented; calibrated decisions and fail-closed command routing remain outstanding.
 6. Add/extend tests for diagnostic orchestration, enrollment state, missing/corrupt model, deletion, and failure handling.
 7. Run CI build, unit tests, and lint.
 8. Calibrate on the Samsung Galaxy S23 FE using owner and non-owner samples; test latency, battery, false acceptance, false rejection, replay, and synthetic speech before enabling strict mode.
