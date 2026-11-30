@@ -105,7 +105,6 @@ class HotwordService : Service(), VoskRecognitionListener {
                     isSessionActive = true
                     // Preserve a wake snapshot, but discard any live rolling audio.
                     OwnerVoiceAudioBuffer.discardLiveFrames()
-                    speechService?.stop()
                     speechService?.shutdown()
                     speechService = null
                     isListeningForCommand = false
@@ -123,7 +122,6 @@ class HotwordService : Service(), VoskRecognitionListener {
                     // Ensure speechService is cleaned up
                     speechService?.let {
                         try {
-                            it.stop()
                             it.shutdown()
                         } catch (e: Exception) { /* ignore */ }
                     }
@@ -505,7 +503,6 @@ class HotwordService : Service(), VoskRecognitionListener {
         // Clean up any existing speechService to prevent resource leak
         speechService?.let {
             try {
-                it.stop()
                 it.shutdown()
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clean up existing speechService", e)
