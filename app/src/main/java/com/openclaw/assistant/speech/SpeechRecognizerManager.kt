@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
@@ -24,6 +26,7 @@ import kotlinx.coroutines.launch
 class SpeechRecognizerManager(private val context: Context) {
 
     private var recognizer: SpeechRecognizer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var foregroundContextRef: WeakReference<Context>? = null
 
     fun attachForegroundContext(context: Context) {
@@ -124,15 +127,7 @@ class SpeechRecognizerManager(private val context: Context) {
                 
                 trySend(SpeechResult.Error(errorMessage, error))
                 
-                // For critical errors, force recreation of the recognizer
-                // Soft errors (No Match, Timeout) can reuse the instance for speed
-                val isSoftError = error == SpeechRecognizer.ERROR_NO_MATCH ||
-                                  error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-
-                if (!isSoftError) {
-                    destroy()
-                }
-
+                // Closing this flow always releases its recognizer in awaitClose.
                 close()
             }
 
@@ -191,18 +186,8 @@ class SpeechRecognizerManager(private val context: Context) {
 
         awaitClose {
             android.util.Log.d("SpeechRecognizerManager", "awaitClose: flow closing, destroying recognizer")
-            // Destroy recognizer immediately on close to ensure clean state
-            // Next startListening() will create a fresh instance
-            @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-            kotlinx.coroutines.GlobalScope.launch(Dispatchers.Main) {
-                try {
-                    currentRecognizer.cancel()
-                    currentRecognizer.destroy()
-                } catch (e: Exception) {
-                    android.util.Log.w("SpeechRecognizerManager", "awaitClose cleanup failed", e)
-                }
-            }
-            recognizer = null
+            releaseRecognizer(currentRecognizer, cancel = true)
+            if (recognizer === currentRecognizer) recognizer = null
         }
     }
 
@@ -218,15 +203,30 @@ class SpeechRecognizerManager(private val context: Context) {
      */
     fun destroy() {
         val currentRecognizer = recognizer
-        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-        kotlinx.coroutines.GlobalScope.launch(Dispatchers.Main) {
+        recognizer = null
+        currentRecognizer?.let { releaseRecognizer(it, cancel = true) }
+    }
+
+    /**
+     * SpeechRecognizer lifecycle calls must run on the main thread. Cleanup is
+     * performed synchronously when already on main, avoiding a window where a
+     * replacement recognizer can open the microphone before the previous one
+     * has released it.
+     */
+    private fun releaseRecognizer(target: SpeechRecognizer, cancel: Boolean) {
+        val cleanup = {
             try {
-                currentRecognizer?.destroy()
+                if (cancel) target.cancel()
+                target.destroy()
             } catch (e: Exception) {
-                // Ignore
+                android.util.Log.w("SpeechRecognizerManager", "Recognizer cleanup failed", e)
             }
         }
-        recognizer = null
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cleanup()
+        } else {
+            mainHandler.post(cleanup)
+        }
     }
 }
 
