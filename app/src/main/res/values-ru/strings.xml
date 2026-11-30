@@ -156,6 +156,8 @@
 <string name="voice_speed_range">Диапазон: %1$s - %2$s</string>
 <string name="tts_engine_label">Двигатель ТТС</string>
 <string name="tts_engine_auto">Авто (по умолчанию)</string>
+<string name="tts_voice_label">Голос синтеза речи</string>
+<string name="tts_voice_auto">Автоматически (лучший доступный для выбранного языка)</string>
 <string name="tts_provider_label">TTS-провайдер</string>
 <string name="tts_provider_local">Местный ТТС</string>
 <string name="tts_provider_elevenlabs">ElevenLabs</string>
