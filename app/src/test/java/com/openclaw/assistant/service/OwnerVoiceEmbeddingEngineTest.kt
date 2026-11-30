@@ -53,6 +53,40 @@ class OwnerVoiceEmbeddingEngineTest {
     }
 
     @Test
+    fun profileCodec_roundTripsMultipleEnrollmentTemplates() {
+        val original = listOf(
+            floatArrayOf(0.25f, -0.5f, 0.75f),
+            floatArrayOf(0.5f, -0.25f, 0.75f),
+            floatArrayOf(0.1f, -0.7f, 0.6f)
+        )
+        val decoded = OwnerVoiceProfileCodec.decodeProfiles(
+            OwnerVoiceProfileCodec.encodeProfiles(original)
+        )
+
+        assertNotNull(decoded)
+        assertEquals(3, decoded!!.size)
+        original.indices.forEach { index ->
+            assertArrayEquals(original[index], decoded[index], 0.000001f)
+        }
+    }
+
+    @Test
+    fun profileCodec_readsLegacySingleTemplateAsOneReference() {
+        val legacy = floatArrayOf(0.25f, -0.5f, 0.75f)
+        val decoded = OwnerVoiceProfileCodec.decodeProfiles(OwnerVoiceProfileCodec.encode(legacy))
+
+        assertNotNull(decoded)
+        assertEquals(1, decoded!!.size)
+        assertArrayEquals(legacy, decoded.single(), 0.000001f)
+    }
+
+    @Test
+    fun profileCodec_rejectsCorruptMultiTemplateData() {
+        assertNull(OwnerVoiceProfileCodec.decodeProfiles("v2|0.1,0.2;broken"))
+        assertNull(OwnerVoiceProfileCodec.decodeProfiles("v2|0.1,0.2;0.1"))
+    }
+
+    @Test
     fun pcm16Conversion_usesFullSignedRange() {
         val converted = OwnerVoiceEmbeddingEngine.pcm16ToFloat(
             shortArrayOf(Short.MIN_VALUE, 0, Short.MAX_VALUE)
