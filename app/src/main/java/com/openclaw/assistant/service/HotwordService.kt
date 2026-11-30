@@ -103,6 +103,8 @@ class HotwordService : Service(), VoskRecognitionListener {
                     debugLog("Session started — hotword paused")
                     pendingInterruptLaunch = false
                     isSessionActive = true
+                    // Preserve a wake snapshot, but discard any live rolling audio.
+                    OwnerVoiceAudioBuffer.discardLiveFrames()
                     speechService?.stop()
                     speechService?.shutdown()
                     speechService = null
@@ -561,8 +563,12 @@ class HotwordService : Service(), VoskRecognitionListener {
             val rec = Recognizer(model, SAMPLE_RATE, wakeWordsJson)
             OwnerVoiceAudioBuffer.clear()
             val audioService = VoskAudioRecordService(rec, SAMPLE_RATE)
-            audioService.audioFrameListener = VoskAudioRecordService.AudioFrameListener { frame ->
-                OwnerVoiceAudioBuffer.addFrame(frame)
+            audioService.audioFrameListener = if (settings.ownerVoiceProfile.isNotBlank()) {
+                VoskAudioRecordService.AudioFrameListener { frame ->
+                    OwnerVoiceAudioBuffer.addFrame(frame)
+                }
+            } else {
+                null
             }
             speechService = audioService
             audioService.startListening(this)
