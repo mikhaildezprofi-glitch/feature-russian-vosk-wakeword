@@ -426,18 +426,37 @@ class HotwordService : Service(), VoskRecognitionListener {
             return targetDir.absolutePath
         }
 
+        val stagingDir = java.io.File(filesDir, "model.staging")
+        val backupDir = java.io.File(filesDir, "model.backup")
         try {
-            if (targetDir.exists()) {
-                targetDir.deleteRecursively()
+            stagingDir.deleteRecursively()
+            if (!stagingDir.mkdirs() && !stagingDir.isDirectory) return null
+
+            val copied = copyAssetFolder(assets, "model", stagingDir.absolutePath)
+            if (!copied || stagingDir.list()?.isNotEmpty() != true) {
+                stagingDir.deleteRecursively()
+                return null
             }
 
-            val success = copyAssetFolder(assets, "model", targetDir.absolutePath)
-            if (success) {
-                prefs.edit().putInt("model_version", currentVersion).apply()
-                return targetDir.absolutePath
+            backupDir.deleteRecursively()
+            val hadPreviousModel = targetDir.exists()
+            if (hadPreviousModel && !targetDir.renameTo(backupDir)) {
+                stagingDir.deleteRecursively()
+                return null
             }
-            return null
+
+            if (!stagingDir.renameTo(targetDir)) {
+                if (hadPreviousModel) backupDir.renameTo(targetDir)
+                stagingDir.deleteRecursively()
+                return null
+            }
+
+            backupDir.deleteRecursively()
+            prefs.edit().putInt("model_version", currentVersion).apply()
+            return targetDir.absolutePath
         } catch (e: Exception) {
+            stagingDir.deleteRecursively()
+            if (!targetDir.exists() && backupDir.exists()) backupDir.renameTo(targetDir)
             return null
         }
     }
