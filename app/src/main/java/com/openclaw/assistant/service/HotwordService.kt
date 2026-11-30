@@ -29,7 +29,6 @@ import kotlinx.coroutines.*
 import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener as VoskRecognitionListener
-import org.vosk.android.SpeechService
 import org.vosk.android.StorageService
 import java.io.IOException
 import org.json.JSONObject
@@ -78,7 +77,7 @@ class HotwordService : Service(), VoskRecognitionListener {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     
     private var model: Model? = null
-    private var speechService: SpeechService? = null
+    private var speechService: VoskAudioRecordService? = null
     
     private lateinit var settings: SettingsRepository
 
@@ -560,7 +559,7 @@ class HotwordService : Service(), VoskRecognitionListener {
             debugLog("Listening for: ${wakeWords.joinToString()} (sensitivity=${settings.wakeWordSensitivity})")
 
             val rec = Recognizer(model, SAMPLE_RATE, wakeWordsJson)
-            speechService = SpeechService(rec, SAMPLE_RATE)
+            speechService = VoskAudioRecordService(rec, SAMPLE_RATE)
             speechService?.startListening(this)
             Log.d(TAG, "Hotword listening started")
         } catch (e: Exception) {
