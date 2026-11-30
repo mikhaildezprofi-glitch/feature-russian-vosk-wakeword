@@ -157,8 +157,10 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
                 val modelEngine = ensureEngine()
                 status = getString(R.string.owner_voice_recording_prompt, sampleCount + 1)
                 val samples = withContext(Dispatchers.IO) { OwnerVoiceAudioRecorder.capture() }
-                val embedding = withContext(Dispatchers.Default) {
-                    modelEngine.computeEmbedding(samples)
+                val embedding = try {
+                    withContext(Dispatchers.Default) { modelEngine.computeEmbedding(samples) }
+                } finally {
+                    samples.fill(0)
                 }
                 embeddings.add(embedding)
                 sampleCount = embeddings.size
@@ -186,6 +188,7 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
         try {
             // Keep each enrollment recording as its own reference template.
             settings.ownerVoiceProfile = OwnerVoiceProfileCodec.encodeProfiles(embeddings)
+            embeddings.forEach { it.fill(0f) }
             embeddings.clear()
             sampleCount = 0
             profileExists = true
@@ -206,14 +209,21 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
             try {
                 val modelEngine = ensureEngine()
                 val samples = withContext(Dispatchers.IO) { OwnerVoiceAudioRecorder.capture() }
-                val probe = withContext(Dispatchers.Default) {
-                    modelEngine.computeEmbedding(samples)
+                val probe = try {
+                    withContext(Dispatchers.Default) { modelEngine.computeEmbedding(samples) }
+                } finally {
+                    samples.fill(0)
                 }
                 val enrolled = OwnerVoiceProfileCodec.decodeProfiles(settings.ownerVoiceProfile)
                     ?: throw IOException("Saved voice profile is missing or damaged")
-                val similarity = enrolled.map {
-                    OwnerVoiceEmbeddingEngine.cosineSimilarity(it, probe)
-                }.average().toFloat()
+                val similarity = try {
+                    enrolled.map {
+                        OwnerVoiceEmbeddingEngine.cosineSimilarity(it, probe)
+                    }.average().toFloat()
+                } finally {
+                    probe.fill(0f)
+                    enrolled.forEach { it.fill(0f) }
+                }
                 status = getString(R.string.owner_voice_similarity, similarity)
             } catch (error: Exception) {
                 status = getString(
@@ -229,6 +239,7 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
     private fun deleteProfile() {
         if (busy) return
         settings.clearOwnerVoiceProfile()
+        embeddings.forEach { it.fill(0f) }
         embeddings.clear()
         sampleCount = 0
         profileExists = false
@@ -236,6 +247,8 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        embeddings.forEach { it.fill(0f) }
+        embeddings.clear()
         engine?.close()
         engine = null
         super.onDestroy()
