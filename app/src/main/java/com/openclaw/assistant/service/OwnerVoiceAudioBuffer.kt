@@ -18,8 +18,10 @@ internal object OwnerVoiceAudioBuffer {
 
     @Synchronized
     fun clear() {
+        frames.forEach { it.fill(0) }
         frames.clear()
         bufferedSamples = 0
+        pendingWakeSamples?.fill(0)
         pendingWakeSamples = null
     }
 
@@ -51,7 +53,9 @@ internal object OwnerVoiceAudioBuffer {
             frame.copyInto(snapshot, destinationOffset = offset)
             offset += frame.size
         }
+        pendingWakeSamples?.fill(0)
         pendingWakeSamples = snapshot.takeIf { it.isNotEmpty() }
+        frames.forEach { it.fill(0) }
         frames.clear()
         bufferedSamples = 0
     }
