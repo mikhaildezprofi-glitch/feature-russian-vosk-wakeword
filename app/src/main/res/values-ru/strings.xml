@@ -856,4 +856,8 @@
     <string name="settings_category_support_desc">Отчеты о проблемах, проверка обновлений, версия, ссылки поддержки</string>
     <string name="settings_category_credits_desc">Лицензии, благодарности и поддержка проекта</string>
     <string name="tab_nav_terminal">Терминал</string>
+    <string name="vosk_language_label">Язык модели распознавания команды пробуждения</string>
+    <string name="vosk_language_english">Английский</string>
+    <string name="vosk_language_russian">Русский</string>
+    <string name="vosk_language_desc">Русская модель загружается один раз при первом использовании (около 45 МБ). Английская модель остаётся встроенной в приложение.</string>
 </resources>
