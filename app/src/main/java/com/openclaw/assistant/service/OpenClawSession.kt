@@ -421,9 +421,9 @@ class OpenClawSession(
             // Consume and release the recent Vosk audio even when no profile exists.
             val wakeSamples = OwnerVoiceAudioBuffer.consumePending()
             val encodedProfile = settings.ownerVoiceProfile
-            val enrolledProfile = OwnerVoiceProfileCodec.decode(encodedProfile)
+            val enrolledProfiles = OwnerVoiceProfileCodec.decodeProfiles(encodedProfile)
 
-            if (enrolledProfile != null && wakeSamples != null &&
+            if (enrolledProfiles != null && wakeSamples != null &&
                 wakeSamples.size >= OwnerVoiceEmbeddingEngine.MIN_SAMPLES
             ) {
                 ownerVoiceDiagnosticJob?.cancel()
@@ -443,7 +443,7 @@ class OpenClawSession(
                                 engine.computeEmbedding(wakeSamples)
                             }
                             when (val decision = OwnerVoiceVerificationPolicy.evaluate(
-                                enrolledProfile,
+                                enrolledProfiles,
                                 candidate,
                                 OwnerVoiceVerificationPolicy.PROVISIONAL_THRESHOLD
                             )) {
@@ -466,9 +466,9 @@ class OpenClawSession(
                     startSpeechRecognition(0L)
                 }
                 return
-            } else if (encodedProfile.isNotBlank() && enrolledProfile == null) {
+            } else if (encodedProfile.isNotBlank() && enrolledProfiles == null) {
                 Log.w(TAG, "Saved owner voice profile is invalid; skipping diagnostic")
-            } else if (enrolledProfile != null) {
+            } else if (enrolledProfiles != null) {
                 Log.d(TAG, "Insufficient recent Vosk speech for owner diagnostic; skipping without delay")
             }
             if (enrolledProfile != null) {
