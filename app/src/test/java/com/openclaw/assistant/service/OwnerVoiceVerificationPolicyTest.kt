@@ -31,6 +31,30 @@ class OwnerVoiceVerificationPolicyTest {
     }
 
     @Test
+    fun nonFiniteThresholdFailsClosed() {
+        assertEquals(
+            OwnerVoiceVerificationPolicy.Decision.MissingThreshold,
+            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(1f, 0f), floatArrayOf(1f, 0f), Float.NaN)
+        )
+    }
+
+    @Test
+    fun nonFiniteEmbeddingFailsClosed() {
+        assertEquals(
+            OwnerVoiceVerificationPolicy.Decision.InvalidInput,
+            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(1f, 0f), floatArrayOf(Float.NaN, 0f), 0.5f)
+        )
+    }
+
+    @Test
+    fun missingCandidateFailsClosed() {
+        assertEquals(
+            OwnerVoiceVerificationPolicy.Decision.InvalidInput,
+            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(1f, 0f), null, 0.5f)
+        )
+    }
+
+    @Test
     fun matchingEmbeddingIsAcceptedAgainstSuppliedThreshold() {
         val result = OwnerVoiceVerificationPolicy.evaluate(
             floatArrayOf(1f, 0f), floatArrayOf(1f, 0f), 0.99f
