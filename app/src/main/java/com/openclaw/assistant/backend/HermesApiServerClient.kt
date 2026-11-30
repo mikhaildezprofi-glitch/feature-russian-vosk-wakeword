@@ -198,6 +198,9 @@ class HermesApiServerClient(
             .filter { it.role.equals("system", ignoreCase = true) }
             .map { it.content.trim() }
             .filter { it.isNotBlank() }
+        if (existing.any { it.contains(RUSSIAN_LANGUAGE_INSTRUCTION_MARKER) }) {
+            return existing.joinToString("\n\n")
+        }
         return (existing + RUSSIAN_LANGUAGE_INSTRUCTION).joinToString("\n\n")
     }
 
