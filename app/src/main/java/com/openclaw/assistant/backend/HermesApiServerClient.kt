@@ -141,12 +141,29 @@ class HermesApiServerClient(
         return cancelled
     }
 
-    internal fun buildChatRequestBody(messages: List<AgentMessage>, stream: Boolean): String =
-        buildJsonObject {
+    internal fun buildChatRequestBody(messages: List<AgentMessage>, stream: Boolean): String {
+        val requestMessages = messagesWithRussianInstruction(messages)
+        return buildJsonObject {
             put("model", modelName)
             put("stream", stream)
             put("messages", buildJsonArray {
-                messages.forEach { m ->
+                requestMessages.forEach { m ->
+                    add(buildJsonObject {
+                        put("role", m.role)
+                        put("content", m.content)
+                    })
+                }
+            })
+        }.toString()
+    }
+
+    internal fun buildRunsRequestBody(messages: List<AgentMessage>): String =
+        buildJsonObject {
+            put("model", modelName)
+            put("input", runsInput(messages))
+            put("instructions", runsInstructions(messages))
+            put("messages", buildJsonArray {
+                messagesWithRussianInstruction(messages).forEach { m ->
                     add(buildJsonObject {
                         put("role", m.role)
                         put("content", m.content)
@@ -155,19 +172,36 @@ class HermesApiServerClient(
             })
         }.toString()
 
-    internal fun buildRunsRequestBody(messages: List<AgentMessage>): String =
-        buildJsonObject {
-            put("model", modelName)
-            put("input", runsInput(messages))
-            put("messages", buildJsonArray {
-                messages.forEach { m ->
-                    add(buildJsonObject {
-                        put("role", m.role)
-                        put("content", m.content)
-                    })
-                }
-            })
-        }.toString()
+    private fun messagesWithRussianInstruction(messages: List<AgentMessage>): List<AgentMessage> {
+        if (messages.any {
+                it.role.equals("system", ignoreCase = true) &&
+                    it.content.contains(RUSSIAN_LANGUAGE_INSTRUCTION_MARKER)
+            }) return messages
+
+        val insertAt = messages.indexOfLast { it.role.equals("system", ignoreCase = true) }
+            .let { if (it < 0) 0 else it + 1 }
+        return messages.toMutableList().apply {
+            add(insertAt, AgentMessage.system(RUSSIAN_LANGUAGE_INSTRUCTION))
+        }
+    }
+
+    private fun runsInstructions(messages: List<AgentMessage>): String {
+        val existing = messages
+            .filter { it.role.equals("system", ignoreCase = true) }
+            .map { it.content.trim() }
+            .filter { it.isNotBlank() }
+        return (existing + RUSSIAN_LANGUAGE_INSTRUCTION).joinToString("\n\n")
+    }
+
+    private companion object {
+        const val RUSSIAN_LANGUAGE_INSTRUCTION_MARKER = "Default response language: Russian"
+        const val RUSSIAN_LANGUAGE_INSTRUCTION =
+            "Default response language: Russian. Answer naturally and clearly in Russian by default, " +
+                "even when tools, APIs, system messages, or source material are in English. " +
+                "If the user explicitly requests another language or addresses you in another language, " +
+                "you may reply in that language. Keep code, identifiers, product names, and necessary " +
+                "technical terms unchanged."
+    }
 
     private fun runsInput(messages: List<AgentMessage>): String =
         messages.lastOrNull { it.role.equals("user", ignoreCase = true) }?.content
