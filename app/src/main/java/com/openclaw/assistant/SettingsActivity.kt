@@ -541,6 +541,7 @@ fun SettingsScreen(
                                 settings.openClawWakeSound = openClawWakeSound
                                 settings.hermesWakeSound = hermesWakeSound
                                 settings.wakeWordSensitivity = wakeWordSensitivity
+                                settings.voskWakeLanguage = voskWakeLanguage
                                 settings.wakewordConnectionType = wakewordConnectionType
                                 settings.speechSilenceTimeout = speechSilenceTimeout.toLong()
                                 settings.speechLanguage = speechLanguage
