@@ -58,6 +58,14 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_HOTWORD_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_HOTWORD_ENABLED, value).apply()
 
+    // Language of the offline Vosk wake-word model. English remains the default.
+    var voskWakeLanguage: String
+        get() = prefs.getString(KEY_VOSK_WAKE_LANGUAGE, VOSK_LANGUAGE_ENGLISH) ?: VOSK_LANGUAGE_ENGLISH
+        set(value) = prefs.edit().putString(
+            KEY_VOSK_WAKE_LANGUAGE,
+            if (value == VOSK_LANGUAGE_RUSSIAN) VOSK_LANGUAGE_RUSSIAN else VOSK_LANGUAGE_ENGLISH
+        ).apply()
+
     // Wake word selection (preset or custom)
     var wakeWordPreset: String
         get() = prefs.getString(KEY_WAKE_WORD_PRESET, WAKE_WORD_OPEN_CLAW) ?: WAKE_WORD_OPEN_CLAW
