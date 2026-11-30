@@ -1053,4 +1053,8 @@
     <string name="av_home_disconnected">Disconnected</string>
     <string name="av_home_test_ok_short">OK</string>
     <string name="av_home_test_failed_short">Failed</string>
+    <string name="vosk_language_label">Wake-word recognition model</string>
+    <string name="vosk_language_english">English</string>
+    <string name="vosk_language_russian">Russian</string>
+    <string name="vosk_language_desc">The Russian model is downloaded once on first use (about 45 MB). English continues to use the model bundled with the app.</string>
 </resources>
