@@ -37,7 +37,7 @@ The runtime, checksum-pinned model downloader, embedding extraction wrapper, pro
 
 A pure `OwnerVoiceVerificationPolicy` decision component and unit tests now cover missing profiles, missing/invalid calibration thresholds, malformed embeddings, acceptance, and rejection. It intentionally has no built-in threshold and is not connected to command routing. This prevents a guessed similarity score from silently becoming an authentication rule.
 
-Live microphone integration, verification gating before command forwarding, anti-replay/liveness checks, and device-calibrated thresholds are not implemented yet. The enrollment screen explicitly tells the user that owner verification is not active. Do not enable owner-only mode until those parts are complete and tested.
+The hotword service now uses `VoskAudioRecordService`, an app-owned `AudioRecord` loop, instead of Vosk 0.3.75's internally-owned `SpeechService`. It exposes an optional frame observer that receives copies of the exact PCM16 frames consumed by Vosk, providing a single-capture integration point for later speaker verification. The observer is not connected to the embedding engine yet. Live verification, command-routing gating, anti-replay/liveness checks, and device-calibrated thresholds are still not implemented. The enrollment screen explicitly tells the user that owner verification is not active. Do not enable owner-only mode until those parts are complete and tested.
 
 ### Enrollment
 
