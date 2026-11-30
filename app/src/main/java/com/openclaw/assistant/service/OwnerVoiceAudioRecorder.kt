@@ -54,29 +54,28 @@ internal object OwnerVoiceAudioRecorder {
 
         val pcm = ShortArray(sampleRate * seconds)
         try {
-            recorder.startRecording()
-            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                throw IOException("Microphone did not enter recording state")
+            try {
+                recorder.startRecording()
+                if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    throw IOException("Microphone did not enter recording state")
+                }
+                var offset = 0
+                while (offset < pcm.size) {
+                    val count = recorder.read(pcm, offset, pcm.size - offset)
+                    if (count <= 0) throw IOException("Microphone read failed: $count")
+                    offset += count
+                }
+            } finally {
+                runCatching {
+                    if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+                }
+                recorder.release()
             }
-            var offset = 0
-            while (offset < pcm.size) {
-                val count = recorder.read(pcm, offset, pcm.size - offset)
-                if (count <= 0) throw IOException("Microphone read failed: $count")
-                offset += count
-            }
-        } finally {
-            runCatching {
-                if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
-            }
-            recorder.release()
-        }
 
-        try {
             val samples = FloatArray(pcm.size) { pcm[it] / 32768.0f }
             try {
                 val rms = sqrt(samples.sumOf { it.toDouble() * it.toDouble() } / samples.size).toFloat()
                 if (rms < MIN_RMS) {
-                    samples.fill(0f)
                     throw IOException("Recording is too quiet; try again closer to the phone")
                 }
                 return samples
@@ -85,6 +84,7 @@ internal object OwnerVoiceAudioRecorder {
                 throw error
             }
         } finally {
+            // Also wipe partially captured audio if recording fails mid-stream.
             pcm.fill(0)
         }
     }
