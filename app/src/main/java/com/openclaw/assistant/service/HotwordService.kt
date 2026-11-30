@@ -249,6 +249,9 @@ class HotwordService : Service(), VoskRecognitionListener {
         } catch (e: Exception) {}
         scope.cancel()
         speechService?.shutdown()
+        speechService = null
+        model?.close()
+        model = null
     }
 
     private fun showPermissionNotification() {
@@ -354,7 +357,13 @@ class HotwordService : Service(), VoskRecognitionListener {
 
         scope.launch(Dispatchers.IO) {
             try {
-                val modelPath = copyAssets()
+                val selectedLanguage = settings.voskWakeLanguage
+                debugLog("Vosk: preparing ${selectedLanguage.uppercase()} wake-word model")
+                val modelPath = if (selectedLanguage == SettingsRepository.VOSK_LANGUAGE_RUSSIAN) {
+                    VoskModelManager.ensureRussianModel(filesDir)
+                } else {
+                    copyAssets()
+                }
                 if (modelPath != null) {
                     debugLog("Vosk: model loaded — starting listener")
                     model = Model(modelPath)
@@ -362,7 +371,7 @@ class HotwordService : Service(), VoskRecognitionListener {
                         if (!isSessionActive) startHotwordListening()
                     }
                 } else {
-                    debugLog("Vosk: model copy failed")
+                    debugLog("Vosk: model preparation failed")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
