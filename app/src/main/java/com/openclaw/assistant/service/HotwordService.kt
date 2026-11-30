@@ -559,8 +559,13 @@ class HotwordService : Service(), VoskRecognitionListener {
             debugLog("Listening for: ${wakeWords.joinToString()} (sensitivity=${settings.wakeWordSensitivity})")
 
             val rec = Recognizer(model, SAMPLE_RATE, wakeWordsJson)
-            speechService = VoskAudioRecordService(rec, SAMPLE_RATE)
-            speechService?.startListening(this)
+            OwnerVoiceAudioBuffer.clear()
+            val audioService = VoskAudioRecordService(rec, SAMPLE_RATE)
+            audioService.audioFrameListener = VoskAudioRecordService.AudioFrameListener { frame ->
+                OwnerVoiceAudioBuffer.addFrame(frame)
+            }
+            speechService = audioService
+            audioService.startListening(this)
             Log.d(TAG, "Hotword listening started")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start hotword listening", e)
@@ -676,6 +681,8 @@ class HotwordService : Service(), VoskRecognitionListener {
     private fun onHotwordDetected(target: SettingsRepository.WakeWordTarget) {
         if (isListeningForCommand || (isSessionActive && !settings.ttsBargeInEnabled)) return
         isListeningForCommand = true
+        // Freeze the recent Vosk PCM before stopping its microphone stream.
+        OwnerVoiceAudioBuffer.captureForWake()
         startWatchdog()
 
         Log.d(TAG, "Hotword Detected! Triggering ${target.target} Assistant Overlay or Barge-in...")
