@@ -388,6 +388,8 @@
     <string name="voice_speed_range">Range: %1$s - %2$s</string>
     <string name="tts_engine_label">TTS Engine</string>
     <string name="tts_engine_auto">Auto (Default)</string>
+    <string name="tts_voice_label">Voice</string>
+    <string name="tts_voice_auto">Automatic (best available for selected language)</string>
     <string name="tts_provider_label">TTS Provider</string>
     <string name="tts_provider_local">Local TTS</string>
     <string name="tts_provider_elevenlabs">ElevenLabs</string>
