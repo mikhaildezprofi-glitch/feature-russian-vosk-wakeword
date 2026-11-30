@@ -471,7 +471,7 @@ class OpenClawSession(
             } else if (enrolledProfiles != null) {
                 Log.d(TAG, "Insufficient recent Vosk speech for owner diagnostic; skipping without delay")
             }
-            if (enrolledProfile != null) {
+            if (enrolledProfiles != null) {
                 startSpeechRecognition(0L)
                 return
             }
