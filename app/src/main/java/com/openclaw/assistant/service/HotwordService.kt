@@ -128,6 +128,8 @@ class HotwordService : Service(), VoskRecognitionListener {
                         } catch (e: Exception) { /* ignore */ }
                     }
                     speechService = null
+                    // Drop any wake snapshot not consumed by a completed session.
+                    OwnerVoiceAudioBuffer.clear()
 
                     resumeHotwordDetection()
                 }
