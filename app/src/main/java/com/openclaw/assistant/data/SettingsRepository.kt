@@ -451,6 +451,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_TTS_BARGE_IN_ENABLED = "tts_barge_in_enabled"
         private const val KEY_WAKE_WORD_DEBUG_ENABLED = "wake_word_debug_enabled"
         private const val KEY_VOSK_WAKE_LANGUAGE = "vosk_wake_language"
+        private const val KEY_OWNER_VOICE_PROFILE = "owner_voice_profile"
         private const val KEY_MEDIA_BUTTON_ENABLED = "media_button_enabled"
         private const val KEY_DISMISSED_UPDATE_VERSION = "dismissed_update_version"
         private const val KEY_SPEECH_LANGUAGE = "speech_language"
