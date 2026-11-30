@@ -1,0 +1,66 @@
+package com.openclaw.assistant.service
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OwnerVoiceVerificationPolicyTest {
+
+    @Test
+    fun missingProfileFailsClosed() {
+        assertEquals(
+            OwnerVoiceVerificationPolicy.Decision.MissingProfile,
+            OwnerVoiceVerificationPolicy.evaluate(null, floatArrayOf(1f, 0f), 0.8f)
+        )
+    }
+
+    @Test
+    fun missingCalibrationThresholdFailsClosed() {
+        assertEquals(
+            OwnerVoiceVerificationPolicy.Decision.MissingThreshold,
+            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(1f, 0f), floatArrayOf(1f, 0f), null)
+        )
+    }
+
+    @Test
+    fun invalidThresholdFailsClosed() {
+        assertEquals(
+            OwnerVoiceVerificationPolicy.Decision.MissingThreshold,
+            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(1f, 0f), floatArrayOf(1f, 0f), 1.1f)
+        )
+    }
+
+    @Test
+    fun matchingEmbeddingIsAcceptedAgainstSuppliedThreshold() {
+        val result = OwnerVoiceVerificationPolicy.evaluate(
+            floatArrayOf(1f, 0f), floatArrayOf(1f, 0f), 0.99f
+        )
+        assertTrue(result is OwnerVoiceVerificationPolicy.Decision.Accepted)
+        assertEquals(1f, (result as OwnerVoiceVerificationPolicy.Decision.Accepted).similarity, 0.0001f)
+    }
+
+    @Test
+    fun belowThresholdEmbeddingIsRejected() {
+        val result = OwnerVoiceVerificationPolicy.evaluate(
+            floatArrayOf(1f, 0f), floatArrayOf(0.8f, 0.6f), 0.9f
+        )
+        assertTrue(result is OwnerVoiceVerificationPolicy.Decision.Rejected)
+        assertEquals(0.8f, (result as OwnerVoiceVerificationPolicy.Decision.Rejected).similarity, 0.0001f)
+    }
+
+    @Test
+    fun dimensionMismatchFailsClosed() {
+        assertEquals(
+            OwnerVoiceVerificationPolicy.Decision.InvalidInput,
+            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(1f, 0f), floatArrayOf(1f), 0.5f)
+        )
+    }
+
+    @Test
+    fun zeroMagnitudeEmbeddingFailsClosed() {
+        assertEquals(
+            OwnerVoiceVerificationPolicy.Decision.InvalidInput,
+            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(0f, 0f), floatArrayOf(1f, 0f), 0.5f)
+        )
+    }
+}
