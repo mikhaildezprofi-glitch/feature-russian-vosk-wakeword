@@ -28,18 +28,21 @@ internal object OwnerVoiceAudioBuffer {
     @Synchronized
     fun addFrame(samples: ShortArray) {
         if (samples.isEmpty()) return
-        frames.addLast(samples)
-        bufferedSamples += samples.size
+        val ownedFrame = samples.copyOf()
+        frames.addLast(ownedFrame)
+        bufferedSamples += ownedFrame.size
 
         while (bufferedSamples > MAX_SAMPLES && frames.isNotEmpty()) {
             val oldest = frames.removeFirst()
             val excess = bufferedSamples - MAX_SAMPLES
             if (oldest.size > excess) {
                 val remainder = oldest.copyOfRange(excess, oldest.size)
+                oldest.fill(0)
                 frames.addFirst(remainder)
                 bufferedSamples -= excess
             } else {
                 bufferedSamples -= oldest.size
+                oldest.fill(0)
             }
         }
     }
