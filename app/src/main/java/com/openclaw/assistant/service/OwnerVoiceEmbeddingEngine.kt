@@ -28,10 +28,12 @@ internal class OwnerVoiceEmbeddingEngine(modelFile: File) : Closeable {
      * creating a second microphone capture path.
      */
     fun computeEmbedding(samples: ShortArray, sampleRate: Int = SAMPLE_RATE): FloatArray {
-        return computeEmbedding(
-            pcm16ToFloat(samples),
-            sampleRate
-        )
+        val converted = pcm16ToFloat(samples)
+        return try {
+            computeEmbedding(converted, sampleRate)
+        } finally {
+            converted.fill(0f)
+        }
     }
 
     fun computeEmbedding(samples: FloatArray, sampleRate: Int = SAMPLE_RATE): FloatArray {
