@@ -692,6 +692,9 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     private fun onHotwordDetected(target: SettingsRepository.WakeWordTarget) {
         if (isListeningForCommand || (isSessionActive && !settings.ttsBargeInEnabled)) return
+        // Only an already-active voice session needs the barge-in handoff grace period.
+        // A fresh wake-word launch must not inherit that unrelated 350 ms delay.
+        val sessionWasActive = isSessionActive
         isListeningForCommand = true
         // Freeze the recent Vosk PCM before stopping its microphone stream.
         OwnerVoiceAudioBuffer.captureForWake()
@@ -719,7 +722,9 @@ class HotwordService : Service(), VoskRecognitionListener {
             }
             speechService = null
 
-            delay(350) // Give an existing session a moment to claim the interrupt
+            if (sessionWasActive) {
+                delay(350) // Give an existing session a moment to claim the interrupt
+            }
 
             if (!pendingInterruptLaunch) {
                 Log.d(TAG, "Barge-in handled by existing session")
