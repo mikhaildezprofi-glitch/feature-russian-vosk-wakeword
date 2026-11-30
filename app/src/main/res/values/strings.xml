@@ -1079,7 +1079,4 @@
     <string name="owner_voice_test_profile">Test registered voice</string>
     <string name="owner_voice_test_prompt">Speak naturally for four seconds to test the saved profile.</string>
     <string name="owner_voice_similarity">Similarity score: %.3f. This is a diagnostic only, not an access-control decision.</string>
-    <string name="owner_voice_live_check_prompt">Owner voice check: speak naturally for four seconds.</string>
-    <string name="owner_voice_live_check_result">Voice check complete. Similarity: %.3f. Diagnostic only, access is not blocked.</string>
-    <string name="owner_voice_live_check_failed">Voice check unavailable. Continuing without access control.</string>
 </resources>
