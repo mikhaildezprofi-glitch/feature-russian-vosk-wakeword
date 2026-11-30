@@ -120,6 +120,12 @@
             android:exported="false"
             android:theme="@style/Theme.OpenClawAssistant" />
 
+        <!-- Local owner voice enrollment -->
+        <activity
+            android:name="com.openclaw.assistant.service.OwnerVoiceEnrollmentActivity"
+            android:exported="false"
+            android:theme="@style/Theme.OpenClawAssistant" />
+
         <!-- Session List Activity -->
         <activity
             android:name="com.openclaw.assistant.SessionListActivity"
