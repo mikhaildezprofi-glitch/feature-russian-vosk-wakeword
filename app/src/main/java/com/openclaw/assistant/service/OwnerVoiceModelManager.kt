@@ -99,7 +99,7 @@ internal object OwnerVoiceModelManager {
             }
 
             if (total != EXPECTED_SIZE) throw IOException("Speaker model download is incomplete")
-            val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+            val actualHash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
             if (actualHash != EXPECTED_SHA256) {
                 throw IOException("Speaker model SHA-256 verification failed")
             }
@@ -118,6 +118,6 @@ internal object OwnerVoiceModelManager {
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 }
