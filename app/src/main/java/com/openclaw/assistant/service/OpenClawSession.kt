@@ -431,6 +431,7 @@ class OpenClawSession(
                 currentState.value = AssistantState.PROCESSING
                 displayText.value = ""
                 ownerVoiceDiagnosticJob = scope.launch {
+                    var candidate: FloatArray? = null
                     try {
                         val modelFile = withContext(Dispatchers.IO) {
                             OwnerVoiceModelManager.ensureModel(context.filesDir)
@@ -439,7 +440,7 @@ class OpenClawSession(
                             OwnerVoiceEmbeddingEngine(modelFile)
                         }
                         try {
-                            val candidate = withContext(Dispatchers.Default) {
+                            candidate = withContext(Dispatchers.Default) {
                                 engine.computeEmbedding(wakeSamples)
                             }
                             when (val decision = OwnerVoiceVerificationPolicy.evaluate(
@@ -462,19 +463,25 @@ class OpenClawSession(
                     } catch (error: Exception) {
                         Log.w(TAG, "Silent owner voice diagnostic failed; continuing without access control", error)
                     } finally {
-                        // The frozen PCM is no longer needed once the embedding attempt ends.
+                        // Clear every transient copy after comparison, including failure paths.
+                        candidate?.fill(0f)
+                        enrolledProfiles.forEach { it.fill(0f) }
                         wakeSamples.fill(0)
                     }
                     // Diagnostic result never gates commands. Start ASR immediately.
                     startSpeechRecognition(0L)
                 }
                 return
-            } else if (encodedProfile.isNotBlank() && enrolledProfiles == null) {
+            }
+
+            // These arrays are temporary decoded copies and must be wiped even when
+            // there is no usable candidate or the stored profile is malformed.
+            wakeSamples?.fill(0)
+            enrolledProfiles?.forEach { it.fill(0f) }
+            if (encodedProfile.isNotBlank() && enrolledProfiles == null) {
                 Log.w(TAG, "Saved owner voice profile is invalid; skipping diagnostic")
             } else if (enrolledProfiles != null) {
                 Log.d(TAG, "Insufficient recent Vosk speech for owner diagnostic; skipping without delay")
-            }
-            if (enrolledProfiles != null) {
                 startSpeechRecognition(0L)
                 return
             }
