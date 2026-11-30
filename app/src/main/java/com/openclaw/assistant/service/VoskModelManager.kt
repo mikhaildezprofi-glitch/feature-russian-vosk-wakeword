@@ -23,6 +23,9 @@ internal object VoskModelManager {
     private const val ARCHIVE_ROOT = "vosk-model-small-ru-0.22"
     private const val MAX_ARCHIVE_BYTES = 90L * 1024L * 1024L
     private const val MAX_EXTRACTED_BYTES = 220L * 1024L * 1024L
+    // SHA-256 of the published vosk-model-small-ru-0.22 archive.
+    private const val EXPECTED_ARCHIVE_SHA256 =
+        "961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4"
 
     @Synchronized
     @Throws(IOException::class)
@@ -115,6 +118,7 @@ internal object VoskModelManager {
                 throw IOException("Russian model archive exceeds the download size limit")
             }
 
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
             BufferedInputStream(connection.inputStream).use { input ->
                 FileOutputStream(destination).use { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -126,12 +130,19 @@ internal object VoskModelManager {
                         if (total > MAX_ARCHIVE_BYTES) {
                             throw IOException("Russian model archive exceeds the download size limit")
                         }
+                        digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
                     }
                     output.fd.sync()
                 }
             }
             if (destination.length() == 0L) throw IOException("Downloaded model archive is empty")
+            val actualHash = digest.digest().joinToString("") {
+                "%02x".format(it.toInt() and 0xff)
+            }
+            if (actualHash != EXPECTED_ARCHIVE_SHA256) {
+                throw IOException("Russian Vosk model archive SHA-256 verification failed")
+            }
         } finally {
             connection.disconnect()
         }
