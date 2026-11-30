@@ -198,6 +198,11 @@ class SettingsRepository(context: Context) {
     var ttsEngine: String
         get() = prefs.getString(KEY_TTS_ENGINE, "") ?: ""
         set(value) = prefs.edit().putString(KEY_TTS_ENGINE, value).apply()
+
+    // Android TTS voice name; empty means automatic voice selection.
+    var ttsVoiceName: String
+        get() = prefs.getString(KEY_TTS_VOICE_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_TTS_VOICE_NAME, value).apply()
     
     // TTS Type (local, elevenlabs, openai, voicevox)
     var ttsType: String
