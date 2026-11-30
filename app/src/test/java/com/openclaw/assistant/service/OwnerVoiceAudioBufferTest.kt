@@ -25,6 +25,21 @@ class OwnerVoiceAudioBufferTest {
     }
 
     @Test
+    fun discardLiveFramesPreservesFrozenWakeSnapshot() {
+        OwnerVoiceAudioBuffer.clear()
+        OwnerVoiceAudioBuffer.addFrame(ShortArray(8_000) { 3 })
+        OwnerVoiceAudioBuffer.captureForWake()
+        OwnerVoiceAudioBuffer.addFrame(ShortArray(8_000) { 9 })
+
+        OwnerVoiceAudioBuffer.discardLiveFrames()
+        val snapshot = OwnerVoiceAudioBuffer.consumePending()
+
+        assertEquals(3.toShort(), snapshot?.first())
+        assertEquals(3.toShort(), snapshot?.last())
+        OwnerVoiceAudioBuffer.clear()
+    }
+
+    @Test
     fun bufferOwnsDetachedFrameCopies() {
         OwnerVoiceAudioBuffer.clear()
         val source = ShortArray(8_000) { 11 }
