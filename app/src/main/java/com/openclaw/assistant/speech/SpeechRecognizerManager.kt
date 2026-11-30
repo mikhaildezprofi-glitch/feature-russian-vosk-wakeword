@@ -58,28 +58,33 @@ class SpeechRecognizerManager(private val context: Context) {
 
         // Always destroy and recreate recognizer to avoid race condition
         // between awaitClose cancel() and new startListening()
-        withContext(Dispatchers.Main) {
+        val currentRecognizer = withContext(Dispatchers.Main) {
             recognizer?.let { previous ->
                 android.util.Log.d("SpeechRecognizerManager", "Destroying previous recognizer before recreation")
                 releaseRecognizerOnMain(previous)
             }
             val recognitionContext = recognitionContext()
-            if (SpeechRecognizer.isRecognitionAvailable(recognitionContext)) {
-                recognizer = SpeechRecognizer.createSpeechRecognizer(recognitionContext)
-                android.util.Log.d("SpeechRecognizerManager", "Created new recognizer instance")
+            val created = if (SpeechRecognizer.isRecognitionAvailable(recognitionContext)) {
+                SpeechRecognizer.createSpeechRecognizer(recognitionContext).also {
+                    android.util.Log.d("SpeechRecognizerManager", "Created new recognizer instance")
+                }
+            } else {
+                null
             }
+            recognizer = created
+            created
         }
 
-        if (recognizer == null) {
+        if (currentRecognizer == null) {
             android.util.Log.e("SpeechRecognizerManager", "Failed to create recognizer, sending error")
             trySend(SpeechResult.Error(context.getString(com.openclaw.assistant.R.string.error_speech_client)))
             close()
             return@callbackFlow
         }
-        val currentRecognizer = recognizer!!
 
         android.util.Log.d("SpeechRecognizerManager", "Setting recognition listener on recognizer")
-        currentRecognizer.setRecognitionListener(object : RecognitionListener {
+        withContext(Dispatchers.Main) {
+            currentRecognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 android.util.Log.d("SpeechRecognizerManager", "onReadyForSpeech: recognizer is ready for input")
                 trySend(SpeechResult.Ready)
@@ -146,7 +151,8 @@ class SpeechRecognizerManager(private val context: Context) {
             }
 
             override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
+            })
+        }
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -191,7 +197,13 @@ class SpeechRecognizerManager(private val context: Context) {
      * Completely destroy the recognizer resources
      */
     fun destroy() {
-        recognizer?.let { releaseRecognizer(it) }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            recognizer?.let { releaseRecognizerOnMain(it) }
+        } else {
+            runBlocking(Dispatchers.Main.immediate) {
+                recognizer?.let { releaseRecognizerOnMain(it) }
+            }
+        }
     }
 
     /**
