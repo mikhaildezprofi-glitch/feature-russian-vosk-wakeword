@@ -39,6 +39,7 @@ internal class VoskAudioRecordService(
     @Volatile private var worker: RecognitionThread? = null
     private val closed = AtomicBoolean(false)
     private val recorderReleased = AtomicBoolean(false)
+    private val recognizerReleased = AtomicBoolean(false)
 
     init {
         require(sampleRateHz == REQUIRED_SAMPLE_RATE) {
@@ -49,7 +50,10 @@ internal class VoskAudioRecordService(
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        if (minBytes <= 0) throw IOException("Invalid AudioRecord buffer size: $minBytes")
+        if (minBytes <= 0) {
+            closeRecognizerOnce()
+            throw IOException("Invalid AudioRecord buffer size: $minBytes")
+        }
         recorder = try {
             AudioRecord(
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
@@ -59,10 +63,15 @@ internal class VoskAudioRecordService(
                 max(minBytes, frameSamples * 2)
             )
         } catch (error: SecurityException) {
+            closeRecognizerOnce()
             throw IOException("Microphone permission is unavailable", error)
+        } catch (error: RuntimeException) {
+            closeRecognizerOnce()
+            throw IOException("Failed to create microphone recorder", error)
         }
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
             recorder.release()
+            closeRecognizerOnce()
             throw IOException("Failed to initialize microphone recorder")
         }
     }
@@ -72,8 +81,14 @@ internal class VoskAudioRecordService(
         if (closed.get() || worker != null) return false
         val thread = RecognitionThread(listener)
         worker = thread
-        thread.start()
-        return true
+        try {
+            thread.start()
+            return true
+        } catch (error: RuntimeException) {
+            worker = null
+            close()
+            throw error
+        }
     }
 
     fun stop(): Boolean {
@@ -99,12 +114,20 @@ internal class VoskAudioRecordService(
         val activeThread = synchronized(this) { worker }
         if (activeThread == null || !activeThread.isAlive) {
             releaseRecorderOnce()
+            closeRecognizerOnce()
         }
     }
 
     private fun releaseRecorderOnce() {
         if (recorderReleased.compareAndSet(false, true)) {
             runCatching { recorder.release() }
+        }
+    }
+
+    private fun closeRecognizerOnce() {
+        if (recognizerReleased.compareAndSet(false, true)) {
+            runCatching { recognizer.close() }
+                .onFailure { Log.w(TAG, "Failed to close Vosk recognizer", it) }
         }
     }
 
@@ -137,15 +160,15 @@ internal class VoskAudioRecordService(
 
                     if (recognizer.acceptWaveForm(buffer, count)) {
                         val result = recognizer.result
-                        mainHandler.post { listener.onResult(result) }
+                        mainHandler.post { if (!closed.get()) listener.onResult(result) }
                     } else {
                         val partial = recognizer.partialResult
-                        mainHandler.post { listener.onPartialResult(partial) }
+                        mainHandler.post { if (!closed.get()) listener.onPartialResult(partial) }
                     }
                 }
             } catch (error: Exception) {
-                if (!isInterrupted) {
-                    mainHandler.post { listener.onError(error) }
+                if (!isInterrupted && !closed.get()) {
+                    mainHandler.post { if (!closed.get()) listener.onError(error) }
                 }
             } finally {
                 if (started && recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
@@ -164,7 +187,10 @@ internal class VoskAudioRecordService(
                 }
                 // If close() timed out while this thread was stopping, the
                 // worker owns the final release to avoid racing AudioRecord.read().
-                if (closed.get()) releaseRecorderOnce()
+                if (closed.get()) {
+                    releaseRecorderOnce()
+                    closeRecognizerOnce()
+                }
             }
         }
     }
