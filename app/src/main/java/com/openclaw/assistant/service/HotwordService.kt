@@ -565,7 +565,11 @@ class HotwordService : Service(), VoskRecognitionListener {
             val audioService = VoskAudioRecordService(rec, SAMPLE_RATE)
             audioService.audioFrameListener = if (settings.ownerVoiceProfile.isNotBlank()) {
                 VoskAudioRecordService.AudioFrameListener { frame ->
-                    OwnerVoiceAudioBuffer.addFrame(frame)
+                    try {
+                        OwnerVoiceAudioBuffer.addFrame(frame)
+                    } finally {
+                        frame.fill(0)
+                    }
                 }
             } else {
                 null
