@@ -73,9 +73,8 @@ internal class VoskAudioRecordService(
         return true
     }
 
-    @Synchronized
     fun stop(): Boolean {
-        val thread = worker ?: return false
+        val thread = synchronized(this) { worker } ?: return false
         thread.interrupt()
         runCatching {
             if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
@@ -85,7 +84,9 @@ internal class VoskAudioRecordService(
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        if (!thread.isAlive) worker = null
+        synchronized(this) {
+            if (!thread.isAlive && worker === thread) worker = null
+        }
         return true
     }
 
