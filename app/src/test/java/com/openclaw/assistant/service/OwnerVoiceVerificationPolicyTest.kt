@@ -78,6 +78,17 @@ class OwnerVoiceVerificationPolicyTest {
     }
 
     @Test
+    fun multipleEnrollmentSamplesUseMeanSimilarity() {
+        val result = OwnerVoiceVerificationPolicy.evaluate(
+            listOf(floatArrayOf(1f, 0f), floatArrayOf(0.8f, 0.6f)),
+            floatArrayOf(1f, 0f),
+            0.85f
+        )
+        assertTrue(result is OwnerVoiceVerificationPolicy.Decision.Rejected)
+        assertEquals(0.9f, (result as OwnerVoiceVerificationPolicy.Decision.Rejected).similarity, 0.0001f)
+    }
+
+    @Test
     fun dimensionMismatchFailsClosed() {
         assertEquals(
             OwnerVoiceVerificationPolicy.Decision.InvalidInput,
@@ -89,7 +100,7 @@ class OwnerVoiceVerificationPolicyTest {
     fun zeroMagnitudeEmbeddingFailsClosed() {
         assertEquals(
             OwnerVoiceVerificationPolicy.Decision.InvalidInput,
-            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(0f, 0f), floatArrayOf(1f, 0f), 0.5f)
+            OwnerVoiceVerificationPolicy.evaluate(listOf(floatArrayOf(0f, 0f)), floatArrayOf(1f, 0f), 0.5f)
         )
     }
 }
