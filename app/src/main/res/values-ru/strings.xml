@@ -882,7 +882,4 @@
     <string name="owner_voice_test_profile">Проверить зарегистрированный голос</string>
     <string name="owner_voice_test_prompt">Говорите естественно четыре секунды для проверки сохранённого профиля.</string>
     <string name="owner_voice_similarity">Оценка сходства: %.3f. Это только диагностика, а не решение о допуске.</string>
-<string name="owner_voice_live_check_prompt">Проверка голоса владельца: говорите естественно в течение четырёх секунд.</string>
-<string name="owner_voice_live_check_result">Проверка завершена. Сходство: %.3f. Только диагностика, доступ не блокируется.</string>
-<string name="owner_voice_live_check_failed">Не удалось проверить голос. Продолжаю без ограничения доступа.</string>
 </resources>
