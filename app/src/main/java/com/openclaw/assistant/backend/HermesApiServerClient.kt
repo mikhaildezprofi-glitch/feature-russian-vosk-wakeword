@@ -24,6 +24,14 @@ import java.io.BufferedReader
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+private const val RUSSIAN_LANGUAGE_INSTRUCTION_MARKER = "Default response language: Russian"
+private const val RUSSIAN_LANGUAGE_INSTRUCTION =
+    "Default response language: Russian. Answer naturally and clearly in Russian by default, " +
+        "even when tools, APIs, system messages, or source material are in English. " +
+        "If the user explicitly requests another language or addresses you in another language, " +
+        "you may reply in that language. Keep code, identifiers, product names, and necessary " +
+        "technical terms unchanged."
+
 /**
  * Client for a Hermes API Server (https://github.com/hermes/agent). Speaks both the
  * OpenAI-compatible `/v1/chat/completions` API and the Hermes-native `/v1/runs` API.
@@ -191,16 +199,6 @@ class HermesApiServerClient(
             .map { it.content.trim() }
             .filter { it.isNotBlank() }
         return (existing + RUSSIAN_LANGUAGE_INSTRUCTION).joinToString("\n\n")
-    }
-
-    private companion object {
-        const val RUSSIAN_LANGUAGE_INSTRUCTION_MARKER = "Default response language: Russian"
-        const val RUSSIAN_LANGUAGE_INSTRUCTION =
-            "Default response language: Russian. Answer naturally and clearly in Russian by default, " +
-                "even when tools, APIs, system messages, or source material are in English. " +
-                "If the user explicitly requests another language or addresses you in another language, " +
-                "you may reply in that language. Keep code, identifiers, product names, and necessary " +
-                "technical terms unchanged."
     }
 
     private fun runsInput(messages: List<AgentMessage>): String =
