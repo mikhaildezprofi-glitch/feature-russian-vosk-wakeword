@@ -1,13 +1,13 @@
 package com.openclaw.assistant.service
 
 /**
- * Pure decision policy for speaker verification.
+ * Provisional speaker-similarity policy.
  *
- * A threshold must come from device-specific owner/non-owner calibration.
- * This class deliberately has no default threshold and is not wired into
- * command routing until calibration and replay testing are complete.
+ * The starter threshold is intentionally diagnostic only. It is not calibrated
+ * for the target device and must never be used to block or authorize commands.
  */
 internal object OwnerVoiceVerificationPolicy {
+    const val PROVISIONAL_THRESHOLD = 0.70f
 
     sealed class Decision {
         data class Accepted(val similarity: Float) : Decision()
