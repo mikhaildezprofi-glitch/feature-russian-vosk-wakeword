@@ -113,9 +113,23 @@ internal class VoskAudioRecordService(
         if (!closed.compareAndSet(false, true)) return
         stop()
         val activeThread = synchronized(this) { worker }
-        if (activeThread == null || !activeThread.isAlive) {
+        if (activeThread != null && activeThread.isAlive) {
+            // AudioRecord.stop() normally unblocks read(). If the worker does
+            // not exit in time, release the recorder as a last-resort unblock.
+            Log.w(TAG, "Vosk audio worker did not stop within the first timeout; releasing recorder")
+            releaseRecorderOnce()
+            try {
+                activeThread.join(FORCED_STOP_JOIN_TIMEOUT_MS)
+            } catch (error: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        val remainingThread = synchronized(this) { worker }
+        if (remainingThread == null || !remainingThread.isAlive) {
             releaseRecorderOnce()
             closeRecognizerOnce()
+        } else {
+            Log.e(TAG, "Vosk worker is still stopping; it will release native resources in finally")
         }
     }
 
@@ -172,8 +186,10 @@ internal class VoskAudioRecordService(
                     mainHandler.post { if (!closed.get()) listener.onError(error) }
                 }
             } finally {
-                if (started && recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                    runCatching { recorder.stop() }
+                runCatching {
+                    if (started && recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                        recorder.stop()
+                    }
                 }
                 if (!isInterrupted) {
                     val finalResult = runCatching { recognizer.finalResult }.getOrNull()
@@ -201,5 +217,6 @@ internal class VoskAudioRecordService(
         const val REQUIRED_SAMPLE_RATE = 16000
         const val FRAME_SECONDS = 0.2f
         const val STOP_JOIN_TIMEOUT_MS = 1500L
+        const val FORCED_STOP_JOIN_TIMEOUT_MS = 500L
     }
 }
