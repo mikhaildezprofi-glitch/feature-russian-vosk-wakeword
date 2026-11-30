@@ -427,9 +427,10 @@ class OpenClawSession(
                 wakeSamples.size >= OwnerVoiceEmbeddingEngine.MIN_SAMPLES
             ) {
                 ownerVoiceDiagnosticJob?.cancel()
-                acquireWakeLock()
-                currentState.value = AssistantState.PROCESSING
-                displayText.value = ""
+                // Start command recognition without waiting for model loading or
+                // speaker-embedding inference. The diagnostic is deliberately off
+                // the command-recognition critical path.
+                startSpeechRecognition(0L)
                 ownerVoiceDiagnosticJob = scope.launch {
                     var candidate: FloatArray? = null
                     try {
@@ -468,8 +469,6 @@ class OpenClawSession(
                         enrolledProfiles.forEach { it.fill(0f) }
                         wakeSamples.fill(0)
                     }
-                    // Diagnostic result never gates commands. Start ASR immediately.
-                    startSpeechRecognition(0L)
                 }
                 return
             }
