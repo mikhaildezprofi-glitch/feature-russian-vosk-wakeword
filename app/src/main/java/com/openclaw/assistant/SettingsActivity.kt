@@ -1676,6 +1676,14 @@ fun SettingsScreen(
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.vosk_language_english)) },
                                     onClick = {
+                                        if (voskWakeLanguage == SettingsRepository.VOSK_LANGUAGE_RUSSIAN) {
+                                            if (openClawWakeWord == SettingsRepository.DEFAULT_OPENCLAW_WAKE_WORD_RU) {
+                                                openClawWakeWord = SettingsRepository.DEFAULT_OPENCLAW_WAKE_WORD
+                                            }
+                                            if (hermesWakeWord == SettingsRepository.DEFAULT_HERMES_WAKE_WORD_RU) {
+                                                hermesWakeWord = SettingsRepository.DEFAULT_HERMES_WAKE_WORD
+                                            }
+                                        }
                                         voskWakeLanguage = SettingsRepository.VOSK_LANGUAGE_ENGLISH
                                         showVoskLanguageMenu = false
                                     }
@@ -1683,6 +1691,14 @@ fun SettingsScreen(
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.vosk_language_russian)) },
                                     onClick = {
+                                        if (voskWakeLanguage == SettingsRepository.VOSK_LANGUAGE_ENGLISH) {
+                                            if (openClawWakeWord == SettingsRepository.DEFAULT_OPENCLAW_WAKE_WORD) {
+                                                openClawWakeWord = SettingsRepository.DEFAULT_OPENCLAW_WAKE_WORD_RU
+                                            }
+                                            if (hermesWakeWord == SettingsRepository.DEFAULT_HERMES_WAKE_WORD) {
+                                                hermesWakeWord = SettingsRepository.DEFAULT_HERMES_WAKE_WORD_RU
+                                            }
+                                        }
                                         voskWakeLanguage = SettingsRepository.VOSK_LANGUAGE_RUSSIAN
                                         showVoskLanguageMenu = false
                                     }
