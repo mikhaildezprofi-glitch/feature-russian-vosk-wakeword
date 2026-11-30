@@ -132,7 +132,7 @@ class SettingsRepository(context: Context) {
 
     // Get the actual wake words list for Vosk
     fun getWakeWords(): List<String> {
-        return getWakeWordTargets().map { it.phrase }.distinct()
+        return getWakeWordTargets(voskWakeLanguage).map { it.phrase }.distinct()
     }
 
     fun getWakeWordTargets(language: String = VOSK_LANGUAGE_ENGLISH): List<WakeWordTarget> {
