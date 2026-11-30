@@ -2,6 +2,7 @@ package com.openclaw.assistant.service
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class OwnerVoiceAudioBufferTest {
@@ -20,6 +21,21 @@ class OwnerVoiceAudioBufferTest {
         assertEquals(2.toShort(), snapshot?.first())
         assertEquals(5.toShort(), snapshot?.last())
         assertNull(OwnerVoiceAudioBuffer.consumePending())
+        OwnerVoiceAudioBuffer.clear()
+    }
+
+    @Test
+    fun bufferOwnsDetachedFrameCopies() {
+        OwnerVoiceAudioBuffer.clear()
+        val source = ShortArray(8_000) { 11 }
+        OwnerVoiceAudioBuffer.addFrame(source)
+        source.fill(0)
+
+        OwnerVoiceAudioBuffer.captureForWake()
+        val snapshot = OwnerVoiceAudioBuffer.consumePending()
+
+        assertEquals(11.toShort(), snapshot?.first())
+        assertNotEquals(0.toShort(), snapshot?.last())
         OwnerVoiceAudioBuffer.clear()
     }
 
