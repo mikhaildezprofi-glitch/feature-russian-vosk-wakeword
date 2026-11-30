@@ -1,0 +1,66 @@
+package com.openclaw.assistant.service
+
+import java.util.ArrayDeque
+
+/**
+ * Short-lived in-memory rolling PCM window fed by the same AudioRecord frames
+ * Vosk consumes. The latest window is handed to the post-wake diagnostic check;
+ * no audio is written to disk or sent over the network.
+ */
+internal object OwnerVoiceAudioBuffer {
+    private const val SAMPLE_RATE = 16_000
+    private const val WINDOW_SECONDS = 4
+    private const val MAX_SAMPLES = SAMPLE_RATE * WINDOW_SECONDS
+
+    private val frames = ArrayDeque<ShortArray>()
+    private var bufferedSamples = 0
+    private var pendingWakeSamples: ShortArray? = null
+
+    @Synchronized
+    fun clear() {
+        frames.clear()
+        bufferedSamples = 0
+        pendingWakeSamples = null
+    }
+
+    @Synchronized
+    fun addFrame(samples: ShortArray) {
+        if (samples.isEmpty()) return
+        frames.addLast(samples)
+        bufferedSamples += samples.size
+
+        while (bufferedSamples > MAX_SAMPLES && frames.isNotEmpty()) {
+            val oldest = frames.removeFirst()
+            val excess = bufferedSamples - MAX_SAMPLES
+            if (oldest.size > excess) {
+                val remainder = oldest.copyOfRange(excess, oldest.size)
+                frames.addFirst(remainder)
+                bufferedSamples -= excess
+            } else {
+                bufferedSamples -= oldest.size
+            }
+        }
+    }
+
+    /** Freeze the rolling window at the instant Vosk detects the wake phrase. */
+    @Synchronized
+    fun captureForWake() {
+        val snapshot = ShortArray(bufferedSamples)
+        var offset = 0
+        frames.forEach { frame ->
+            frame.copyInto(snapshot, destinationOffset = offset)
+            offset += frame.size
+        }
+        pendingWakeSamples = snapshot.takeIf { it.isNotEmpty() }
+        frames.clear()
+        bufferedSamples = 0
+    }
+
+    /** Consume exactly once so the PCM is promptly released after verification. */
+    @Synchronized
+    fun consumePending(): ShortArray? {
+        val samples = pendingWakeSamples
+        pendingWakeSamples = null
+        return samples
+    }
+}
