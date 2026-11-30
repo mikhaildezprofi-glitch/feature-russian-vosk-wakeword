@@ -535,7 +535,7 @@ class HotwordService : Service(), VoskRecognitionListener {
 
         try {
             // Get wake words from settings; add [unk] so Vosk can absorb non-matching speech
-            val wakeWords = settings.getWakeWordTargets().map { it.phrase }
+            val wakeWords = settings.getWakeWordTargets(settings.voskWakeLanguage).map { it.phrase }
             val wakeWordsJson = (wakeWords + "[unk]").joinToString("\", \"", "[\"", "\"]")
             Log.d(TAG, "Starting hotword detection with words: $wakeWordsJson")
             debugLog("Listening for: ${wakeWords.joinToString()} (sensitivity=${settings.wakeWordSensitivity})")
