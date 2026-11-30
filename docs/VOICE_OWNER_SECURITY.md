@@ -37,7 +37,7 @@ The runtime, checksum-pinned model downloader, embedding extraction wrapper, pro
 
 A pure `OwnerVoiceVerificationPolicy` decision component and unit tests now cover missing profiles, missing/invalid calibration thresholds, malformed embeddings, acceptance, and rejection. It intentionally has no built-in threshold and is not connected to command routing. This prevents a guessed similarity score from silently becoming an authentication rule.
 
-The hotword service now uses `VoskAudioRecordService`, an app-owned `AudioRecord` loop, instead of Vosk 0.3.75's internally-owned `SpeechService`. It exposes an optional frame observer that receives copies of the exact PCM16 frames consumed by Vosk, providing a single-capture integration point for later speaker verification. The observer is not connected to the embedding engine yet. Live verification, command-routing gating, anti-replay/liveness checks, and device-calibrated thresholds are still not implemented. The enrollment screen explicitly tells the user that owner verification is not active. Do not enable owner-only mode until those parts are complete and tested.
+The hotword service now uses `VoskAudioRecordService`, an app-owned `AudioRecord` loop, instead of Vosk 0.3.75's internally-owned `SpeechService`. It exposes an optional frame observer that receives copies of the exact PCM16 frames consumed by Vosk, providing a single-capture integration point for later speaker verification. The observer is not connected to the embedding engine yet. After a wake word, if an owner profile exists, `OpenClawSession` now pauses hotword detection and performs one explicit four-second microphone capture before starting normal speech recognition. It computes a local embedding, compares it with the saved profile, and displays the similarity score. The microphone is used sequentially, not by two recorders at once; the raw sample remains in memory and is discarded. Capture/model errors are logged and shown, then normal speech recognition continues. This is diagnostic only: it does not reject non-owner voices or block commands. Device-calibrated thresholds, command-routing gating, and anti-replay/liveness checks remain unimplemented. Do not enable owner-only mode until those parts are complete and tested.
 
 ### Enrollment
 
@@ -70,11 +70,11 @@ Speaker embeddings alone are not proof of liveness. A recording or synthesized i
 1. Finish and validate the existing Russian Vosk model path.
 2. Audit TTS voice selection and native Android voice enumeration.
 3. Add a standalone speaker-verification module and model downloader with checksum verification.
-4. Replace or wrap Vosk's internally-owned `SpeechService` capture with an explicit `AudioRecord` loop that feeds the same PCM frames to Vosk recognition and speaker embedding. Do not run a second recorder in parallel.
-5. Add enrollment, verification, profile encryption, and fail-closed routing.
-6. Add unit tests for enrollment state, threshold decisions, missing/corrupt model, deletion, and failure handling.
+4. Replace Vosk's internally-owned `SpeechService` capture with the app-owned `AudioRecord` loop. This is implemented; its optional PCM observer is available but not yet connected to the embedding engine.
+5. Complete the owner-voice flow. Enrollment, encrypted profile storage, and post-wake-word diagnostic comparison are implemented; calibrated decisions and fail-closed command routing remain outstanding.
+6. Add/extend tests for diagnostic orchestration, enrollment state, missing/corrupt model, deletion, and failure handling.
 7. Run CI build, unit tests, and lint.
-8. Test latency, battery, false acceptance, and false rejection on the Samsung Galaxy S23 FE before enabling strict mode.
+8. Calibrate on the Samsung Galaxy S23 FE using owner and non-owner samples; test latency, battery, false acceptance, false rejection, replay, and synthetic speech before enabling strict mode.
 
 ## Acceptance criteria
 
