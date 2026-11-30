@@ -624,7 +624,7 @@ class HotwordService : Service(), VoskRecognitionListener {
                 val text = json.optString("text", "")
 
                 // Check against configured wake words with confidence threshold
-                val wakeWordTargets = settings.getWakeWordTargets()
+                val wakeWordTargets = settings.getWakeWordTargets(settings.voskWakeLanguage)
                 var maxConfidence = 0f
                 var detectedTarget: SettingsRepository.WakeWordTarget? = null
                 wakeWordTargets.forEach { target ->
