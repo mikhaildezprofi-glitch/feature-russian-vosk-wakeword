@@ -71,9 +71,21 @@ internal object OwnerVoiceAudioRecorder {
             recorder.release()
         }
 
-        val samples = FloatArray(pcm.size) { pcm[it] / 32768.0f }
-        val rms = sqrt(samples.sumOf { it.toDouble() * it.toDouble() } / samples.size).toFloat()
-        if (rms < MIN_RMS) throw IOException("Recording is too quiet; try again closer to the phone")
-        return samples
+        try {
+            val samples = FloatArray(pcm.size) { pcm[it] / 32768.0f }
+            try {
+                val rms = sqrt(samples.sumOf { it.toDouble() * it.toDouble() } / samples.size).toFloat()
+                if (rms < MIN_RMS) {
+                    samples.fill(0f)
+                    throw IOException("Recording is too quiet; try again closer to the phone")
+                }
+                return samples
+            } catch (error: Exception) {
+                samples.fill(0f)
+                throw error
+            }
+        } finally {
+            pcm.fill(0)
+        }
     }
 }
