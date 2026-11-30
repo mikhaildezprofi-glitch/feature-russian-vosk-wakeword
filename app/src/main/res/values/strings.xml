@@ -1057,4 +1057,23 @@
     <string name="vosk_language_english">English</string>
     <string name="vosk_language_russian">Russian</string>
     <string name="vosk_language_desc">The Russian model is downloaded once on first use (about 45 MB). English continues to use the model bundled with the app.</string>
+    <string name="owner_voice_enroll_title">Register owner voice</string>
+    <string name="owner_voice_enroll_desc">Record three separate four-second samples in your normal speaking voice. The recordings are processed on this phone and are not saved.</string>
+    <string name="owner_voice_sample_progress">Voice samples: %1$d of %2$d</string>
+    <string name="owner_voice_sample_instruction">Speak naturally for the full four seconds. Use a different sentence each time and keep the phone at your usual distance.</string>
+    <string name="owner_voice_record_sample">Record next sample</string>
+    <string name="owner_voice_recording">Recording…</string>
+    <string name="owner_voice_save_profile">Save encrypted voice profile</string>
+    <string name="owner_voice_delete_profile">Delete voice profile</string>
+    <string name="owner_voice_permission_granted">Microphone permission granted.</string>
+    <string name="owner_voice_permission_denied">Microphone permission is required for enrollment.</string>
+    <string name="owner_voice_prepare_model">Preparing local speaker model. The first download is about 27 MB…</string>
+    <string name="owner_voice_recording_prompt">Recording sample %1$d. Speak now.</string>
+    <string name="owner_voice_sample_recorded">Sample recorded. Continue with the next sample.</string>
+    <string name="owner_voice_enroll_error">Could not register voice: %1$s</string>
+    <string name="owner_voice_profile_saved">Voice profile saved in encrypted app storage. Live owner verification is not active yet.</string>
+    <string name="owner_voice_profile_deleted">Voice profile deleted.</string>
+    <string name="owner_voice_security_notice">Only the encrypted speaker profile is retained. Raw recordings are discarded. A voice match alone cannot prevent replayed or synthesized audio.</string>
+    <string name="owner_voice_enroll_button">Register / update owner voice</string>
+    <string name="owner_voice_enroll_status">A local voice profile can be prepared here. Command blocking will be enabled only after live verification and replay testing are complete.</string>
 </resources>
