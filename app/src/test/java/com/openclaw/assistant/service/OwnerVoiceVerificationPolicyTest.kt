@@ -7,6 +7,11 @@ import org.junit.Test
 class OwnerVoiceVerificationPolicyTest {
 
     @Test
+    fun provisionalThresholdIsExplicitlyMediumStarterValue() {
+        assertEquals(0.70f, OwnerVoiceVerificationPolicy.PROVISIONAL_THRESHOLD, 0.0001f)
+    }
+
+    @Test
     fun missingProfileFailsClosed() {
         assertEquals(
             OwnerVoiceVerificationPolicy.Decision.MissingProfile,
