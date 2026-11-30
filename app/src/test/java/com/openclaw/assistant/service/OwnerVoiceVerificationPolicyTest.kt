@@ -82,7 +82,7 @@ class OwnerVoiceVerificationPolicyTest {
         val result = OwnerVoiceVerificationPolicy.evaluate(
             listOf(floatArrayOf(1f, 0f), floatArrayOf(0.8f, 0.6f)),
             floatArrayOf(1f, 0f),
-            0.85f
+            0.95f
         )
         assertTrue(result is OwnerVoiceVerificationPolicy.Decision.Rejected)
         assertEquals(0.9f, (result as OwnerVoiceVerificationPolicy.Decision.Rejected).similarity, 0.0001f)
