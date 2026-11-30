@@ -51,4 +51,13 @@ class OwnerVoiceEmbeddingEngineTest {
         assertNull(OwnerVoiceProfileCodec.decode("0.1,broken,0.3"))
         assertNull(OwnerVoiceProfileCodec.decode(""))
     }
+
+    @Test
+    fun pcm16Conversion_usesFullSignedRange() {
+        val converted = OwnerVoiceEmbeddingEngine.pcm16ToFloat(
+            shortArrayOf(Short.MIN_VALUE, 0, Short.MAX_VALUE)
+        )
+
+        assertArrayEquals(floatArrayOf(-1.0f, 0.0f, 32767 / 32768.0f), converted, 0.000001f)
+    }
 }
