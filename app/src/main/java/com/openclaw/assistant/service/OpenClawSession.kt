@@ -461,6 +461,9 @@ class OpenClawSession(
                         throw cancelled
                     } catch (error: Exception) {
                         Log.w(TAG, "Silent owner voice diagnostic failed; continuing without access control", error)
+                    } finally {
+                        // The frozen PCM is no longer needed once the embedding attempt ends.
+                        wakeSamples.fill(0)
                     }
                     // Diagnostic result never gates commands. Start ASR immediately.
                     startSpeechRecognition(0L)
