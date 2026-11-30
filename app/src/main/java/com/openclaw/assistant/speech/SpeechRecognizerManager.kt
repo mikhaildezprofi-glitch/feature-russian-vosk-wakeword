@@ -18,7 +18,6 @@ import java.lang.ref.WeakReference
 import java.util.Locale
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 /**
  * Speech Recognition Manager
@@ -225,7 +224,7 @@ class SpeechRecognizerManager(private val context: Context) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             cleanup()
         } else {
-            mainHandler.post(cleanup)
+            mainHandler.post { cleanup() }
         }
     }
 }
