@@ -227,6 +227,8 @@ class OpenClawSession(
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         sessionArgs = args
+        ownerVoiceDiagnosticJob?.cancel()
+        ownerVoiceDiagnosticPending = true
 
         // Recreate scope if it was cancelled by a previous onHide()
         if (!scope.isActive) {
@@ -353,6 +355,8 @@ class OpenClawSession(
         stopAuxiliarySpeech()
         abandonAudioFocus()
         SessionForegroundService.stop(context)
+        ownerVoiceDiagnosticJob?.cancel()
+        ownerVoiceDiagnosticJob = null
         scope.cancel()
         speechManager.destroy()
         ttsManager.stop()
@@ -370,6 +374,8 @@ class OpenClawSession(
         stopThinkingSound()
         stopAuxiliarySpeech()
         
+        ownerVoiceDiagnosticJob?.cancel()
+        ownerVoiceDiagnosticJob = null
         // Resume Hotword (safety)
         sendResumeBroadcast()
         try {
@@ -402,8 +408,71 @@ class OpenClawSession(
     private var listeningJob: Job? = null
     private var speakingJob: Job? = null
     private var isUserDismissed = false
+    private var ownerVoiceDiagnosticPending = true
+    private var ownerVoiceDiagnosticJob: Job? = null
 
+    /**
+     * Runs one explicit owner-voice sample after wake-word activation.
+     * This is diagnostic only: it never blocks a command or grants access.
+     */
     private fun startListening(initialDelayMs: Long = 50L) {
+        if (ownerVoiceDiagnosticPending) {
+            ownerVoiceDiagnosticPending = false
+            val encodedProfile = settings.ownerVoiceProfile
+            val enrolledProfile = OwnerVoiceProfileCodec.decode(encodedProfile)
+            if (enrolledProfile != null) {
+                ownerVoiceDiagnosticJob?.cancel()
+                acquireWakeLock()
+                sendPauseBroadcast()
+                currentState.value = AssistantState.PROCESSING
+                displayText.value = context.getString(R.string.owner_voice_live_check_prompt)
+                ownerVoiceDiagnosticJob = scope.launch {
+                    try {
+                        delay(initialDelayMs)
+                        val modelFile = withContext(Dispatchers.IO) {
+                            OwnerVoiceModelManager.ensureModel(context.filesDir)
+                        }
+                        val engine = withContext(Dispatchers.IO) {
+                            OwnerVoiceEmbeddingEngine(modelFile)
+                        }
+                        try {
+                            val samples = withContext(Dispatchers.IO) {
+                                OwnerVoiceAudioRecorder.capture()
+                            }
+                            val candidate = withContext(Dispatchers.Default) {
+                                engine.computeEmbedding(samples)
+                            }
+                            val similarity = OwnerVoiceEmbeddingEngine.cosineSimilarity(
+                                enrolledProfile,
+                                candidate
+                            )
+                            Log.i(TAG, "Owner voice diagnostic similarity=$similarity")
+                            displayText.value = context.getString(
+                                R.string.owner_voice_live_check_result,
+                                similarity
+                            )
+                            delay(1200L)
+                        } finally {
+                            withContext(Dispatchers.IO) { engine.close() }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Owner voice diagnostic failed; continuing without access control", error)
+                        displayText.value = context.getString(R.string.owner_voice_live_check_failed)
+                        delay(1200L)
+                    }
+                    startSpeechRecognition(100L)
+                }
+                return
+            } else if (encodedProfile.isNotBlank()) {
+                Log.w(TAG, "Saved owner voice profile is invalid; skipping diagnostic")
+            }
+        }
+        startSpeechRecognition(initialDelayMs)
+    }
+
+    private fun startSpeechRecognition(initialDelayMs: Long = 50L) {
         Log.d(TAG, "startListening() called, currentState=${currentState.value}, listeningJob=${listeningJob}, speakingJob=${speakingJob}")
         listeningJob?.cancel()
         acquireWakeLock()
