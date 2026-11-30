@@ -23,12 +23,17 @@ The next TTS pass should audit whether Android's native engine exposes its indiv
 
 ### Candidate engine
 
-Use sherpa-onnx speaker embedding extraction and speaker embedding management as the on-device verification engine. It supports Android/arm64 and Kotlin/Java APIs, and can run locally without sending audio to a server. The project code is Apache-2.0; the selected embedding model's own license must be checked separately before bundling or downloading it.
+Use sherpa-onnx speaker embedding extraction on-device. The app now references the Android runtime at version 2.0.3 and includes an installer for the 3D-Speaker ERes2Net VoxCeleb 16 kHz model. The installer pins the official release asset by its expected byte size (26,485,263) and SHA-256, and rejects incomplete or altered downloads. The embedding engine accepts mono Float PCM at 16 kHz, computes normalized embeddings, and supports averaging enrollment samples and cosine similarity. The derived profile is stored in the existing EncryptedSharedPreferences store; raw audio is not persisted.
 
 References:
 - https://github.com/k2-fsa/sherpa-onnx
-- https://k2-fsa.github.io/sherpa/onnx/c-api/html/speaker_embedding.html
-- https://k2-fsa.github.io/sherpa/onnx/android/index.html
+- https://k2-fsa.github.io/sherpa/onnx/speaker-identification/
+- https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models
+- https://github.com/modelscope/3D-Speaker
+
+### Current implementation boundary
+
+The runtime, model downloader, embedding extraction wrapper, profile codec, and encrypted preference slot are present in the feature branch. Enrollment UI, live microphone integration, verification gating, anti-replay/liveness checks, and device-calibrated thresholds are not implemented yet. Do not enable owner-only mode until those parts are complete and tested.
 
 ### Enrollment
 
