@@ -23,7 +23,7 @@ The next TTS pass should audit whether Android's native engine exposes its indiv
 
 ### Candidate engine
 
-Use sherpa-onnx speaker embedding extraction on-device. The app now references the Android runtime at version 2.0.3 and includes an installer for the 3D-Speaker ERes2Net VoxCeleb 16 kHz model. The installer pins the official release asset by its expected byte size (26,485,263) and SHA-256, and rejects incomplete or altered downloads. The embedding engine accepts mono Float PCM at 16 kHz, computes normalized embeddings, and supports averaging enrollment samples and cosine similarity. The derived profile is stored in the existing EncryptedSharedPreferences store; raw audio is not persisted.
+Use sherpa-onnx speaker embedding extraction on-device. The app now references the Android runtime at version 2.0.3 and includes an installer for the 3D-Speaker ERes2Net VoxCeleb 16 kHz model. The installer pins the official release asset by its expected byte size (26,485,263) and SHA-256, and rejects incomplete or altered downloads. The embedding engine accepts mono Float PCM at 16 kHz, computes normalized embeddings, and supports averaging enrollment samples and cosine similarity. The derived profile is stored in the existing EncryptedSharedPreferences store; raw audio is not persisted. The selected ERes2Net model is trained on VoxCeleb English speech, so Russian-language speaker matching must be evaluated on the target phone and may require a different model or threshold calibration.
 
 References:
 - https://github.com/k2-fsa/sherpa-onnx
