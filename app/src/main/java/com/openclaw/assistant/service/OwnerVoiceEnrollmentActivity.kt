@@ -205,7 +205,7 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
             status = getString(R.string.owner_voice_test_prompt)
             try {
                 val modelEngine = ensureEngine()
-                val samples = withContext(Dispatchers.IO) { captureFourSeconds() }
+                val samples = withContext(Dispatchers.IO) { OwnerVoiceAudioRecorder.capture() }
                 val probe = withContext(Dispatchers.Default) {
                     modelEngine.computeEmbedding(samples)
                 }
@@ -244,7 +244,5 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
 
     companion object {
         private const val REQUIRED_SAMPLES = 3
-        private const val RECORD_SECONDS = 4
-        private const val MIN_RMS = 0.006f
     }
 }
