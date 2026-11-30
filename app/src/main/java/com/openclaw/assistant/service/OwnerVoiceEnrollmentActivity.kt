@@ -250,7 +250,7 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
         engine?.close()
         engine = null
         super.onDestroy()
-        if (settings.hotwordEnabled) {
+        if (!isChangingConfigurations && settings.hotwordEnabled) {
             HotwordService.start(this)
         }
     }
