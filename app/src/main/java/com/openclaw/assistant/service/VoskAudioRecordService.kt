@@ -10,6 +10,7 @@ import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener
 import java.io.Closeable
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
 /**
@@ -36,6 +37,8 @@ internal class VoskAudioRecordService(
     private val frameSamples = (sampleRateHz * FRAME_SECONDS).toInt()
     private val recorder: AudioRecord
     @Volatile private var worker: RecognitionThread? = null
+    private val closed = AtomicBoolean(false)
+    private val recorderReleased = AtomicBoolean(false)
 
     init {
         require(sampleRateHz == REQUIRED_SAMPLE_RATE) {
@@ -66,7 +69,7 @@ internal class VoskAudioRecordService(
 
     @Synchronized
     fun startListening(listener: RecognitionListener): Boolean {
-        if (worker != null) return false
+        if (closed.get() || worker != null) return false
         val thread = RecognitionThread(listener)
         worker = thread
         thread.start()
@@ -91,8 +94,18 @@ internal class VoskAudioRecordService(
     }
 
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
         stop()
-        recorder.release()
+        val activeThread = synchronized(this) { worker }
+        if (activeThread == null || !activeThread.isAlive) {
+            releaseRecorderOnce()
+        }
+    }
+
+    private fun releaseRecorderOnce() {
+        if (recorderReleased.compareAndSet(false, true)) {
+            runCatching { recorder.release() }
+        }
     }
 
     fun shutdown() = close()
@@ -147,6 +160,9 @@ internal class VoskAudioRecordService(
                 synchronized(this@VoskAudioRecordService) {
                     if (worker === this) worker = null
                 }
+                // If close() timed out while this thread was stopping, the
+                // worker owns the final release to avoid racing AudioRecord.read().
+                if (closed.get()) releaseRecorderOnce()
             }
         }
     }
