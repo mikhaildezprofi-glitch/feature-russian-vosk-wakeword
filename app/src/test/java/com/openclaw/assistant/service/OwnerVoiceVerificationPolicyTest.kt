@@ -23,7 +23,7 @@ class OwnerVoiceVerificationPolicyTest {
     fun missingCalibrationThresholdFailsClosed() {
         assertEquals(
             OwnerVoiceVerificationPolicy.Decision.MissingThreshold,
-            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(1f, 0f), floatArrayOf(1f, 0f), null)
+            OwnerVoiceVerificationPolicy.evaluate(listOf(floatArrayOf(1f, 0f)), floatArrayOf(1f, 0f), null)
         )
     }
 
@@ -31,7 +31,7 @@ class OwnerVoiceVerificationPolicyTest {
     fun invalidThresholdFailsClosed() {
         assertEquals(
             OwnerVoiceVerificationPolicy.Decision.MissingThreshold,
-            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(1f, 0f), floatArrayOf(1f, 0f), 1.1f)
+            OwnerVoiceVerificationPolicy.evaluate(listOf(floatArrayOf(1f, 0f)), floatArrayOf(1f, 0f), 1.1f)
         )
     }
 
@@ -39,7 +39,7 @@ class OwnerVoiceVerificationPolicyTest {
     fun nonFiniteThresholdFailsClosed() {
         assertEquals(
             OwnerVoiceVerificationPolicy.Decision.MissingThreshold,
-            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(1f, 0f), floatArrayOf(1f, 0f), Float.NaN)
+            OwnerVoiceVerificationPolicy.evaluate(listOf(floatArrayOf(1f, 0f)), floatArrayOf(1f, 0f), Float.NaN)
         )
     }
 
@@ -47,7 +47,7 @@ class OwnerVoiceVerificationPolicyTest {
     fun nonFiniteEmbeddingFailsClosed() {
         assertEquals(
             OwnerVoiceVerificationPolicy.Decision.InvalidInput,
-            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(1f, 0f), floatArrayOf(Float.NaN, 0f), 0.5f)
+            OwnerVoiceVerificationPolicy.evaluate(listOf(floatArrayOf(1f, 0f)), floatArrayOf(Float.NaN, 0f), 0.5f)
         )
     }
 
@@ -55,14 +55,14 @@ class OwnerVoiceVerificationPolicyTest {
     fun missingCandidateFailsClosed() {
         assertEquals(
             OwnerVoiceVerificationPolicy.Decision.InvalidInput,
-            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(1f, 0f), null, 0.5f)
+            OwnerVoiceVerificationPolicy.evaluate(listOf(floatArrayOf(1f, 0f)), null, 0.5f)
         )
     }
 
     @Test
     fun matchingEmbeddingIsAcceptedAgainstSuppliedThreshold() {
         val result = OwnerVoiceVerificationPolicy.evaluate(
-            floatArrayOf(1f, 0f), floatArrayOf(1f, 0f), 0.99f
+            listOf(floatArrayOf(1f, 0f)), floatArrayOf(1f, 0f), 0.99f
         )
         assertTrue(result is OwnerVoiceVerificationPolicy.Decision.Accepted)
         assertEquals(1f, (result as OwnerVoiceVerificationPolicy.Decision.Accepted).similarity, 0.0001f)
@@ -71,7 +71,7 @@ class OwnerVoiceVerificationPolicyTest {
     @Test
     fun belowThresholdEmbeddingIsRejected() {
         val result = OwnerVoiceVerificationPolicy.evaluate(
-            floatArrayOf(1f, 0f), floatArrayOf(0.8f, 0.6f), 0.9f
+            listOf(floatArrayOf(1f, 0f)), floatArrayOf(0.8f, 0.6f), 0.9f
         )
         assertTrue(result is OwnerVoiceVerificationPolicy.Decision.Rejected)
         assertEquals(0.8f, (result as OwnerVoiceVerificationPolicy.Decision.Rejected).similarity, 0.0001f)
@@ -81,7 +81,7 @@ class OwnerVoiceVerificationPolicyTest {
     fun dimensionMismatchFailsClosed() {
         assertEquals(
             OwnerVoiceVerificationPolicy.Decision.InvalidInput,
-            OwnerVoiceVerificationPolicy.evaluate(floatArrayOf(1f, 0f), floatArrayOf(1f), 0.5f)
+            OwnerVoiceVerificationPolicy.evaluate(listOf(floatArrayOf(1f, 0f)), floatArrayOf(1f), 0.5f)
         )
     }
 
