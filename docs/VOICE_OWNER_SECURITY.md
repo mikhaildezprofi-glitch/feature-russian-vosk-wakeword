@@ -33,7 +33,7 @@ References:
 
 ### Current implementation boundary
 
-The runtime, checksum-pinned model downloader, embedding extraction wrapper, profile codec, encrypted preference slot, and foreground enrollment screen are present in the feature branch. Enrollment captures three separate four-second samples while the hotword service is stopped, computes embeddings locally, discards raw PCM, and stores only the normalized profile in encrypted preferences. A diagnostic screen can compare a new sample with the saved profile and show a cosine-similarity score; it does not make an access decision.
+The runtime, checksum-pinned model downloader, embedding extraction wrapper, profile codec, encrypted preference slot, and foreground enrollment screen are present in the feature branch. Enrollment captures three separate four-second samples while the hotword service is stopped, computes embeddings locally, discards raw PCM, and stores only the normalized profile in encrypted preferences. Enrollment and diagnostic capture now use a single reusable `OwnerVoiceAudioRecorder` helper with in-memory PCM, input validation, and guaranteed recorder release. A diagnostic screen can compare a new sample with the saved profile and show a cosine-similarity score; it does not make an access decision. This helper does not yet share PCM with Vosk: `SpeechService` owns its microphone capture internally and exposes recognition callbacks rather than raw audio.
 
 A pure `OwnerVoiceVerificationPolicy` decision component and unit tests now cover missing profiles, missing/invalid calibration thresholds, malformed embeddings, acceptance, and rejection. It intentionally has no built-in threshold and is not connected to command routing. This prevents a guessed similarity score from silently becoming an authentication rule.
 
@@ -70,7 +70,7 @@ Speaker embeddings alone are not proof of liveness. A recording or synthesized i
 1. Finish and validate the existing Russian Vosk model path.
 2. Audit TTS voice selection and native Android voice enumeration.
 3. Add a standalone speaker-verification module and model downloader with checksum verification.
-4. Refactor microphone capture only after mapping the current Vosk speech-service lifecycle, so PCM is shared rather than captured twice.
+4. Replace or wrap Vosk's internally-owned `SpeechService` capture with an explicit `AudioRecord` loop that feeds the same PCM frames to Vosk recognition and speaker embedding. Do not run a second recorder in parallel.
 5. Add enrollment, verification, profile encryption, and fail-closed routing.
 6. Add unit tests for enrollment state, threshold decisions, missing/corrupt model, deletion, and failure handling.
 7. Run CI build, unit tests, and lint.
