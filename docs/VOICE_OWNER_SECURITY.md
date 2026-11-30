@@ -1,0 +1,77 @@
+# Voice Output and Owner Verification
+
+## Scope
+
+This document records the implementation boundary for two separate features:
+1. Selecting the assistant's spoken voice (TTS output).
+2. Verifying that an incoming voice command belongs to the enrolled device owner.
+
+These features must not be conflated. Vosk wake-word recognition detects words; it does not authenticate a speaker.
+
+## Existing TTS capability
+
+The current Settings screen already stores provider-specific voice selections:
+- ElevenLabs voice ID and speech speed;
+- OpenAI voice;
+- VOICEVOX style ID;
+- Rig/Qwen speaker selection and custom voice definitions;
+- TTS provider and Android TTS engine selection.
+
+The next TTS pass should audit whether Android's native engine exposes its individual installed voices in the UI, and whether each provider's selected voice is applied consistently to both normal and continuous voice sessions. Do not add a duplicate provider selector.
+
+## Owner verification architecture
+
+### Candidate engine
+
+Use sherpa-onnx speaker embedding extraction and speaker embedding management as the on-device verification engine. It supports Android/arm64 and Kotlin/Java APIs, and can run locally without sending audio to a server. The project code is Apache-2.0; the selected embedding model's own license must be checked separately before bundling or downloading it.
+
+References:
+- https://github.com/k2-fsa/sherpa-onnx
+- https://k2-fsa.github.io/sherpa/onnx/c-api/html/speaker_embedding.html
+- https://k2-fsa.github.io/sherpa/onnx/android/index.html
+
+### Enrollment
+
+- Require an explicit owner-initiated enrollment flow.
+- Capture several short samples in different natural speaking conditions.
+- Reject samples that are too short, clipped, silent, or noisy.
+- Compute multiple speaker embeddings and store a normalized aggregate/template.
+- Store only the derived speaker template and enrollment metadata; do not retain raw recordings.
+- Protect the template at rest using Android Keystore-backed encryption.
+- Provide explicit re-enrollment and deletion controls.
+
+### Verification
+
+- Run verification locally on the phone before forwarding the recognized command to Hermes or OpenClaw.
+- Use the same captured PCM audio path for wake-word detection and speaker verification where technically possible; do not open a second competing microphone recorder.
+- Calibrate a conservative threshold using owner and non-owner samples on the target device.
+- On low confidence, insufficient speech, model failure, or missing profile, do not silently bypass verification. Report that the owner could not be verified.
+- Keep a clearly labelled optional unprotected mode for initial setup and recovery; never present it as owner-verified mode.
+- Add a second factor (PIN/device authentication) for sensitive actions.
+
+### Spoofing limitation
+
+Speaker embeddings alone are not proof of liveness. A recording or synthesized imitation may pass a voice similarity check. Therefore:
+- do not market this as perfect voice biometrics or anti-spoof protection;
+- do not use voice match alone to authorize payments, account changes, or destructive device actions;
+- evaluate replay and synthetic-speech attacks before enabling strict mode by default.
+
+## Required implementation sequence
+
+1. Finish and validate the existing Russian Vosk model path.
+2. Audit TTS voice selection and native Android voice enumeration.
+3. Add a standalone speaker-verification module and model downloader with checksum verification.
+4. Refactor microphone capture only after mapping the current Vosk speech-service lifecycle, so PCM is shared rather than captured twice.
+5. Add enrollment, verification, profile encryption, and fail-closed routing.
+6. Add unit tests for enrollment state, threshold decisions, missing/corrupt model, deletion, and failure handling.
+7. Run CI build, unit tests, and lint.
+8. Test latency, battery, false acceptance, and false rejection on the Samsung Galaxy S23 FE before enabling strict mode.
+
+## Acceptance criteria
+
+- No owner voice recordings or embeddings are sent to Hermes, OpenClaw, or third-party TTS providers.
+- The owner profile is stored locally and encrypted.
+- A failed or uncertain verification blocks command forwarding when strict mode is enabled.
+- The microphone is not opened by two independent capture loops.
+- The app remains usable through an explicit recovery path if the owner profile is unavailable.
+- CI passes before any device test; the main branch remains untouched until the feature is reviewed and accepted.
