@@ -1052,6 +1052,10 @@ class OpenClawSession(
                 errorMessage.value = context.getString(R.string.error_no_response)
             }
         } catch (cancelled: CancellationException) {
+            // chat.send is dispatched by ChatController in its own scope, so
+            // cancelling this waiter alone would leave the remote run alive.
+            // Abort pending Gateway runs before propagating session cancellation.
+            nodeRuntime.abortChat()
             throw cancelled
         } catch (e: Exception) {
             Log.e(TAG, "Gateway error", e)
