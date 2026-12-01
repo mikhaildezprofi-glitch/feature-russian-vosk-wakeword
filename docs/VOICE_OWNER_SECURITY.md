@@ -108,3 +108,5 @@ Speaker embeddings alone are not proof of liveness. A recording or synthesized i
 - The result of every focus request is checked. Focus is abandoned only when the corresponding request was granted, including the legacy pre-Android 8.0 path.
 - A denied focus request is logged, but microphone recognition continues: Android audio focus governs audio coexistence and playback behavior; it is not a microphone permission grant. Device testing must still confirm acceptable behavior when another app owns audio focus.
 - Bluetooth and wired route changes are not yet handled explicitly. Their behavior, including TTS output routing and microphone handoff during barge-in, remains a device-test item.
+
+- Android `ERROR_AUDIO` now joins `ERROR_CLIENT` and `ERROR_RECOGNIZER_BUSY` in the bounded recognizer recovery path. This can recover from a transient audio input/route failure, such as a headset disconnect, but does not replace explicit route monitoring or device testing.
