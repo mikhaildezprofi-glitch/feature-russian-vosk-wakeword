@@ -207,6 +207,21 @@ class ChatController(
         val res = session.request("chat.send", params.toString(), timeoutMs = 35_000)
         val actualRunId = parseRunId(res) ?: runId
         Log.d("ChatDbg", "chat.send response: actualRunId=$actualRunId (same=${actualRunId == runId}) res=$res")
+        val requestStillPending = synchronized(pendingRuns) { pendingRuns.contains(runId) }
+        if (!requestStillPending) {
+          // Cancellation may race with the chat.send acknowledgement. If the gateway
+          // assigned a different runId, abort that server-side run as well.
+          try {
+            val abortParams = buildJsonObject {
+              put("sessionKey", JsonPrimitive(sessionKey))
+              put("runId", JsonPrimitive(actualRunId))
+            }
+            session.request("chat.abort", abortParams.toString())
+          } catch (_: Throwable) {
+            // best-effort; the cancelled request must not be reattached locally
+          }
+          return@launch
+        }
         if (actualRunId != runId) {
           clearPendingRun(runId)
           armPendingRunTimeout(actualRunId)
