@@ -189,6 +189,7 @@ class GatewaySession(
   )
 
   @Volatile private var desired: DesiredConnection? = null
+  private val lifecycleLock = Any()
   private var job: Job? = null
   @Volatile private var currentConnection: Connection? = null
 
@@ -200,21 +201,37 @@ class GatewaySession(
     options: GatewayConnectOptions,
     tls: GatewayTlsParams? = null,
   ) {
-    desired = DesiredConnection(endpoint, token, password, bootstrapToken, options, tls)
-    if (job == null) {
-      job = scope.launch(Dispatchers.IO) { runLoop() }
+    synchronized(lifecycleLock) {
+      desired = DesiredConnection(endpoint, token, password, bootstrapToken, options, tls)
+      if (job?.isActive != true) {
+        job = scope.launch(Dispatchers.IO) { runLoop() }
+      }
     }
   }
 
   fun disconnect() {
-    desired = null
-    currentConnection?.closeQuietly()
+    val jobToStop: Job?
+    synchronized(lifecycleLock) {
+      desired = null
+      jobToStop = job
+      currentConnection?.closeQuietly()
+    }
     scope.launch(Dispatchers.IO) {
-      job?.cancelAndJoin()
-      job = null
+      jobToStop?.cancelAndJoin()
       canvasHostUrl = null
       mainSessionKey = null
-      onDisconnected("Offline")
+      synchronized(lifecycleLock) {
+        // connect() may have supplied a new target while the old loop was
+        // being cancelled. Preserve it and start a replacement loop.
+        if (job === jobToStop) {
+          job = null
+          if (desired != null) {
+            job = scope.launch(Dispatchers.IO) { runLoop() }
+          } else {
+            onDisconnected("Offline")
+          }
+        }
+      }
     }
   }
 
