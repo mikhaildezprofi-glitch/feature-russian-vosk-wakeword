@@ -43,6 +43,7 @@ class HotwordService : Service(), VoskRecognitionListener {
         private const val NOTIFICATION_ID = 1001
         private const val CHANNEL_ID = "hotword_channel"
         private const val SAMPLE_RATE = 16000.0f
+        private const val AUDIO_STABILITY_WINDOW_MS = 30_000L
         const val ACTION_RESUME_HOTWORD = "com.openclaw.assistant.ACTION_RESUME_HOTWORD"
         const val ACTION_PAUSE_HOTWORD = "com.openclaw.assistant.ACTION_PAUSE_HOTWORD"
         
@@ -85,9 +86,8 @@ class HotwordService : Service(), VoskRecognitionListener {
     @Volatile private var isSessionActive = false
     @Volatile private var pendingInterruptLaunch = false
     private var audioRetryCount = 0
-    private val MAX_AUDIO_RETRIES = 5
     private var watchdogJob: Job? = null
-    private var errorRecoveryJob: Job? = null
+    private var audioStabilityJob: Job? = null
     private var retryJob: Job? = null
     private val SESSION_TIMEOUT_MS = 5 * 60 * 1000L // 5 minutes
 
@@ -550,7 +550,6 @@ class HotwordService : Service(), VoskRecognitionListener {
             return
         }
         testRecord.release()
-        audioRetryCount = 0
 
         try {
             // Get wake words from settings; add [unk] so Vosk can absorb non-matching speech
@@ -574,7 +573,20 @@ class HotwordService : Service(), VoskRecognitionListener {
                 null
             }
             speechService = audioService
-            audioService.startListening(this)
+            if (!audioService.startListening(this)) {
+                speechService = null
+                audioService.shutdown()
+                Log.w(TAG, "Vosk audio worker did not start; scheduling retry")
+                scheduleAudioRetry()
+                return
+            }
+            audioStabilityJob?.cancel()
+            audioStabilityJob = scope.launch {
+                delay(AUDIO_STABILITY_WINDOW_MS)
+                if (speechService === audioService && !isSessionActive) {
+                    audioRetryCount = 0
+                }
+            }
             Log.d(TAG, "Hotword listening started")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start hotword listening", e)
@@ -585,7 +597,9 @@ class HotwordService : Service(), VoskRecognitionListener {
     }
 
     private fun scheduleAudioRetry() {
-        if (audioRetryCount >= MAX_AUDIO_RETRIES) {
+        val nextAttempt = audioRetryCount + 1
+        val delayMs = AudioRetryPolicy.delayForAttempt(nextAttempt)
+        if (delayMs == null) {
             Log.e(TAG, "Max audio retries ($MAX_AUDIO_RETRIES) exceeded. Giving up.")
             debugLog("Mic unavailable after $MAX_AUDIO_RETRIES retries — giving up")
             audioRetryCount = 0
@@ -597,8 +611,7 @@ class HotwordService : Service(), VoskRecognitionListener {
             }
             return
         }
-        audioRetryCount++
-        val delayMs = (2000L * audioRetryCount).coerceAtMost(10000L)
+        audioRetryCount = nextAttempt
         Log.w(TAG, "Scheduling audio retry #$audioRetryCount in ${delayMs}ms")
         debugLog("Mic unavailable — retry #$audioRetryCount in ${delayMs}ms")
         retryJob?.cancel()
@@ -672,13 +685,17 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     override fun onError(exception: Exception?) {
         Log.e(TAG, "Vosk Error: " + exception?.message)
-        debugLog("Vosk error: ${exception?.message} — recovering in 3s")
+        debugLog("Vosk error: ${exception?.message} — scheduling microphone recovery")
         if (isSessionActive) return
-        errorRecoveryJob?.cancel()
-        errorRecoveryJob = scope.launch {
-            delay(3000)
-            if (!isSessionActive) resumeHotwordDetection()
-        }
+
+        // The worker has exited, but the service object still owns AudioRecord and
+        // the native Recognizer. Clear and close it before scheduling a replacement.
+        audioStabilityJob?.cancel()
+        audioStabilityJob = null
+        val failedService = speechService
+        speechService = null
+        failedService?.shutdown()
+        scheduleAudioRetry()
     }
 
     override fun onTimeout() {
