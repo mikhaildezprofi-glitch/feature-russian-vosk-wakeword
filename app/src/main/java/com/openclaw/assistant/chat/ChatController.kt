@@ -767,6 +767,10 @@ internal fun extractLatestAssistantMessage(messages: List<ChatMessage>): ChatMes
   return messages.lastOrNull { it.role == "assistant" }
 }
 
+internal fun isNewAssistantMessage(messageId: String?, previousMessageId: String?): Boolean {
+  return !messageId.isNullOrBlank() && messageId != previousMessageId
+}
+
 internal fun shouldAcceptChatTerminalEvent(
   isPendingRun: Boolean,
   hasPendingRuns: Boolean,
