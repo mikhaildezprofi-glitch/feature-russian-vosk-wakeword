@@ -22,7 +22,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
-data class ChatRunCompletion(val requestId: String, val error: String? = null, val responseText: String? = null, val responseMessageId: String? = null)
+data class ChatRunCompletion(val requestId: String, val error: String? = null, val responseText: String? = null)
 
 class ChatController(
   private val scope: CoroutineScope,
@@ -457,6 +457,21 @@ class ChatController(
         pendingToolCallsById.clear()
         publishPendingToolCalls()
         _streamingAssistantText.value = null
+        val terminalResponseText = extractTerminalAssistantText(payload["message"])
+        if (completedRequestId != null) {
+          val completionError = when {
+            state == "error" -> _errorText.value ?: "Chat failed"
+            state == "aborted" -> "Gateway request was aborted"
+            terminalResponseText.isNullOrBlank() ->
+              "Gateway final event did not include assistant response text"
+            else -> null
+          }
+          // The terminal event is scoped to runId. Deliver its own message immediately;
+          // do not infer a voice reply from the last row in shared chat history.
+          _runCompletions.tryEmit(
+            ChatRunCompletion(completedRequestId, completionError, terminalResponseText),
+          )
+        }
         val historySessionKey = _sessionKey.value
         val historyRevision = synchronized(pendingRuns) { pendingRunRevision }
         scope.launch {
@@ -470,42 +485,18 @@ class ChatController(
             val stillCurrent = synchronized(pendingRuns) {
               pendingRunRevision == historyRevision && pendingRuns.isEmpty()
             }
-            val responseMessage = if (stillCurrent && _sessionKey.value == historySessionKey) {
+            if (stillCurrent && _sessionKey.value == historySessionKey) {
               val lastMsg = history.messages.lastOrNull()
               Log.d("ChatDbg", "handleChatEvent: history reloaded msgCount=${history.messages.size} state=$state lastRole=${lastMsg?.role} lastText=${lastMsg?.content?.firstOrNull()?.text?.take(50)}")
               _messages.value = history.messages
               _sessionId.value = history.sessionId
               history.thinkingLevel?.trim()?.takeIf { it.isNotEmpty() }?.let { _thinkingLevel.value = it }
-              extractLatestAssistantMessage(history.messages)
             } else {
               Log.d("ChatDbg", "handleChatEvent: discarding stale history response")
-              null
-            }
-            // Return the assistant text captured from this terminal event's history
-            // refresh. Never let the voice layer read a later, unrelated UI message.
-            if (completedRequestId != null) {
-              val completionError = when {
-                state == "error" -> _errorText.value
-                state == "aborted" -> "Gateway request was aborted"
-                responseMessage?.content?.firstOrNull { it.type == "text" }?.text.isNullOrBlank() ->
-                  "Could not safely associate a response with this voice request"
-                else -> null
-              }
-              _runCompletions.emit(
-                ChatRunCompletion(
-                  completedRequestId,
-                  completionError,
-                  responseMessage?.content?.firstOrNull { it.type == "text" }?.text,
-                  responseMessage?.id,
-                ),
-              )
             }
           } catch (err: Throwable) {
             if (err is CancellationException) throw err
             Log.w("ChatDbg", "chat.history reload failed after terminal event: ${err.message}")
-            if (completedRequestId != null) {
-              _runCompletions.emit(ChatRunCompletion(completedRequestId, err.message ?: "Reply completed but history refresh failed"))
-            }
           }
         }
       }
@@ -762,6 +753,21 @@ private fun JsonElement?.asLongOrNull(): Long? =
     else -> null
   }
 
+
+internal fun extractTerminalAssistantText(message: JsonElement?): String? {
+  val obj = message.asObjectOrNull() ?: return null
+  if (obj["role"].asStringOrNull() != "assistant") return null
+  val content = obj["content"]
+  val text = when {
+    content is JsonPrimitive && content.isString -> content.content
+    content is JsonArray -> content.mapNotNull { part ->
+      val partObject = part.asObjectOrNull() ?: return@mapNotNull null
+      if (partObject["type"].asStringOrNull() == "text") partObject["text"].asStringOrNull() else null
+    }.joinToString("")
+    else -> null
+  }
+  return text?.takeIf { it.isNotBlank() }
+}
 
 internal fun extractLatestAssistantMessage(messages: List<ChatMessage>): ChatMessage? {
   return messages.lastOrNull { it.role == "assistant" }
