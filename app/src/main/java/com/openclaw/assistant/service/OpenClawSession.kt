@@ -1018,27 +1018,26 @@ class OpenClawSession(
         }
 
         try {
-            val assistantCountBefore = nodeRuntime.chatMessages.value.count { it.role == "assistant" }
+            startWaitPhraseTimer() // Start the filler phrase timer.
 
-            startWaitPhraseTimer() // 待ちフレーズのタイマー開始
-
-            nodeRuntime.sendChat(
+            val requestId = nodeRuntime.sendChat(
                 message = message,
                 thinking = "low",
                 attachments = emptyList(),
                 modelName = resolveOpenClawGatewayModel(),
-            )
+            ) ?: throw IllegalStateException("Gateway did not accept the voice request")
 
-            // Wait for a new complete assistant response (timeout 60s).
-            // chatMessages only adds a message when the full response is committed,
-            // so watching it avoids both the pendingRunCount==0 early-fire issue
-            // and streaming partial-text races.
-            val responseText = withTimeoutOrNull(60_000L) {
-                nodeRuntime.chatMessages
-                    .first { messages -> messages.count { it.role == "assistant" } > assistantCountBefore }
-                    .lastOrNull { it.role == "assistant" }
-                    ?.content?.firstOrNull { it.type == "text" }?.text
+            // Wait for this exact request, not for a global assistant-message count.
+            val completion = withTimeoutOrNull(60_000L) {
+                nodeRuntime.chatRunCompletions.first { it.requestId == requestId }
+            } ?: throw IllegalStateException("Timed out waiting for Gateway response")
+
+            if (completion.error != null) {
+                throw IllegalStateException(completion.error)
             }
+            val responseText = nodeRuntime.chatMessages.value
+                .lastOrNull { it.role == "assistant" }
+                ?.content?.firstOrNull { it.type == "text" }?.text
 
             cancelWaitPhraseTimer()
 
