@@ -43,7 +43,6 @@ import androidx.compose.ui.res.stringResource
 import com.openclaw.assistant.R
 import com.openclaw.assistant.OpenClawApplication
 import com.openclaw.assistant.backend.VoiceBackendSelector
-import com.openclaw.assistant.chat.isNewAssistantMessage
 import com.openclaw.assistant.data.SettingsRepository
 import com.openclaw.assistant.api.OpenClawClient
 import com.openclaw.assistant.speech.SpeechRecognizerManager
@@ -1021,8 +1020,6 @@ class OpenClawSession(
         try {
             startWaitPhraseTimer() // Start the filler phrase timer.
 
-            val previousAssistantMessageId = nodeRuntime.chatMessages.value
-                .lastOrNull { it.role == "assistant" }?.id
             val requestId = nodeRuntime.sendChat(
                 message = message,
                 thinking = "low",
@@ -1038,10 +1035,10 @@ class OpenClawSession(
             if (completion.error != null) {
                 throw IllegalStateException(completion.error)
             }
-            if (!isNewAssistantMessage(completion.responseMessageId, previousAssistantMessageId)) {
-                throw IllegalStateException("Gateway did not return a new assistant message for this voice request")
-            }
             val responseText = completion.responseText
+            if (responseText.isNullOrBlank()) {
+                throw IllegalStateException("Gateway did not return response text for this voice request")
+            }
 
             cancelWaitPhraseTimer()
 
