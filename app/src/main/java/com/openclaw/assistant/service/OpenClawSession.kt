@@ -185,6 +185,7 @@ class OpenClawSession(
 
     // AudioFocus management
     private var audioFocusRequest: android.media.AudioFocusRequest? = null
+    private var legacyAudioFocusHeld = false
 
     // Session foreground service keeps process alive during conversation (prevents MIUI/HyperOS freeze)
 
@@ -635,19 +636,10 @@ class OpenClawSession(
             delay(initialDelayMs)
 
             while (isActive && !hasActuallySpoken) {
-                // Request audio focus
-                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    audioFocusRequest = android.media.AudioFocusRequest.Builder(
-                        android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
-                    ).build()
-                    audioManager.requestAudioFocus(audioFocusRequest!!)
-                } else {
-                    @Suppress("DEPRECATION")
-                    audioManager.requestAudioFocus(null,
-                        android.media.AudioManager.STREAM_MUSIC,
-                        android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                }
+                // Request focus for spoken assistant input. Focus controls audio
+                // coexistence, not microphone permission, so a denied request is
+                // logged but does not silently prevent command recognition.
+                requestRecognitionAudioFocus()
 
                 val listenResult = withTimeoutOrNull(30_000L) {
                     speechManager.startListening(settings.speechLanguage.ifEmpty { null }, settings.speechSilenceTimeout).collectLatest { result ->
@@ -1257,15 +1249,55 @@ class OpenClawSession(
 
 
 
+    private fun requestRecognitionAudioFocus() {
+        // A retry can reach this point after a previous attempt ended without
+        // completing its normal focus cleanup.
+        abandonAudioFocus()
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val attributes = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val request = android.media.AudioFocusRequest.Builder(
+                android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+            )
+                .setAudioAttributes(attributes)
+                .setAcceptsDelayedFocusGain(false)
+                .build()
+            val requestResult = audioManager.requestAudioFocus(request)
+            if (requestResult == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                audioFocusRequest = request
+            }
+            requestResult
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(
+                null,
+                android.media.AudioManager.STREAM_MUSIC,
+                android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+            ).also {
+                legacyAudioFocusHeld = it == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        }
+
+        if (result != android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            Log.w(TAG, "Audio focus was not granted (result=$result); continuing microphone recognition")
+        } else {
+            Log.d(TAG, "Transient exclusive audio focus acquired for speech recognition")
+        }
+    }
+
     private fun abandonAudioFocus() {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-        } else {
+            audioFocusRequest = null
+        } else if (legacyAudioFocusHeld) {
             @Suppress("DEPRECATION")
             audioManager.abandonAudioFocus(null)
+            legacyAudioFocusHeld = false
         }
-        audioFocusRequest = null
     }
 
     private fun acquireWakeLock() {
