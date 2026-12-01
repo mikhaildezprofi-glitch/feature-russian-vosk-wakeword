@@ -11,11 +11,8 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.UUID
-import kotlin.coroutines.resume
 
 private const val TAG = "AndroidTTSProvider"
 
@@ -29,7 +26,6 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     
     private var tts: TextToSpeech? = null
     private var isInitialized = false
-    private var pendingSpeak: (() -> Unit)? = null
     @Volatile private var activeUtteranceId: String? = null
     private val utteranceLock = Any()
     private val settings = SettingsRepository.getInstance(context)
@@ -71,8 +67,6 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     private fun onInitSuccess() {
         isInitialized = true
         setupVoice()
-        pendingSpeak?.invoke()
-        pendingSpeak = null
     }
     
     private fun setupVoice() {
@@ -159,7 +153,6 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     override fun shutdown() {
         synchronized(utteranceLock) {
             activeUtteranceId = null
-            pendingSpeak = null
             tts?.stop()
             tts?.shutdown()
             tts = null
