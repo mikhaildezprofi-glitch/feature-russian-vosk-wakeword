@@ -1,6 +1,7 @@
 package com.openclaw.assistant.speech
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -73,7 +74,18 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     
     private fun setupVoice() {
         val tts = this.tts ?: return
-        
+
+        // Route assistant speech with assistant/speech attributes instead of
+        // relying on the TTS engine's generic media defaults.
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val audioAttributesResult = tts.setAudioAttributes(audioAttributes)
+        if (audioAttributesResult != TextToSpeech.SUCCESS) {
+            Log.w(TAG, "TTS engine did not accept assistant audio attributes (result=$audioAttributesResult)")
+        }
+
         val languageTag = settings.speechLanguage
         val locale = if (languageTag.isNotEmpty()) {
             Locale.forLanguageTag(languageTag)
