@@ -13,6 +13,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -344,6 +345,8 @@ class GatewaySession(
         sendJson(frame)
         withTimeout(timeoutMs) { deferred.await() }
       } catch (err: TimeoutCancellationException) {
+        // Do not turn cancellation from a caller's timeout into an RPC error.
+        if (!currentCoroutineContext().isActive) throw err
         throw IllegalStateException("request timeout")
       } finally {
         // Covers success, timeout, caller cancellation, and send failures.
