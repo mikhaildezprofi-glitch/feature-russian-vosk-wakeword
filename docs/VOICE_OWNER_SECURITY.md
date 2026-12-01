@@ -100,3 +100,11 @@ Speaker embeddings alone are not proof of liveness. A recording or synthesized i
 - If permission is missing, the session enters its localized microphone-permission error state, stops its session foreground service, releases its wake lock, and resumes the hotword service path. No recognizer is started.
 - This is a defensive runtime guard, not a permission-request UI. The app must obtain the Android runtime permission through its normal foreground activity before voice interaction can work.
 - Audio-focus grant/denial handling, Bluetooth/wired route changes, and Android 14–16 foreground-service eligibility still require device-level validation; they are not claimed as solved by this permission guard.
+
+
+## Audio focus behavior
+
+- Speech recognition requests transient exclusive audio focus with assistant/speech audio attributes on Android 8.0 and newer.
+- The result of every focus request is checked. Focus is abandoned only when the corresponding request was granted, including the legacy pre-Android 8.0 path.
+- A denied focus request is logged, but microphone recognition continues: Android audio focus governs audio coexistence and playback behavior; it is not a microphone permission grant. Device testing must still confirm acceptable behavior when another app owns audio focus.
+- Bluetooth and wired route changes are not yet handled explicitly. Their behavior, including TTS output routing and microphone handoff during barge-in, remains a device-test item.
