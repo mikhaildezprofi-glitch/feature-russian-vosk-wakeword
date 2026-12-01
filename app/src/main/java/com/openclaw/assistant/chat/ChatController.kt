@@ -64,11 +64,9 @@ class ChatController(
   val sessions: StateFlow<List<ChatSessionEntry>> = _sessions.asStateFlow()
 
   private val pendingRuns = mutableSetOf<String>()
-  // A terminal event can race ahead of the chat.send acknowledgement. While exactly
-  // one send is awaiting its acknowledgement, retain an unmatched terminal event
-  // and reconcile it once the server's actual runId is known.
+  // Track sends whose acknowledgement has not arrived yet, so a terminal event
+  // using the idempotency key cannot make the later ACK look like a cancellation.
   private val awaitingRunAck = mutableSetOf<String>()
-  private val earlyTerminalEventsByRunId = ConcurrentHashMap<String, String>()
   private val completedBeforeSendAck = ConcurrentHashMap.newKeySet<String>()
   private val requestIdByGatewayRunId = ConcurrentHashMap<String, String>()
   // Monotonic revision prevents an older history RPC from overwriting state after
@@ -271,8 +269,6 @@ class ChatController(
           pendingRunTimeoutJobs.remove(runId)?.cancel()
           armPendingRunTimeout(actualRunId)
         }
-        // Replay a terminal event that arrived before chat.send told us the actual ID.
-        earlyTerminalEventsByRunId.remove(actualRunId)?.let(::handleChatEvent)
       } catch (err: Throwable) {
         if (err is CancellationException) throw err
         Log.e("ChatDbg", "chat.send error: ${err.message}")
@@ -430,31 +426,6 @@ class ChatController(
     val state = payload["state"].asStringOrNull()
     Log.d("ChatDbg", "handleChatEvent: state=$state runId=$runId sessionKey=$sessionKey pendingRuns=${synchronized(pendingRuns){pendingRuns.toList()}}")
     val isTerminalState = state == "final" || state == "aborted" || state == "error"
-    val bufferedForRequest = if (runId != null) {
-      synchronized(pendingRuns) {
-        val shouldBuffer = shouldBufferEarlyTerminalEvent(
-          isTerminalState = isTerminalState,
-          isPendingRun = pendingRuns.contains(runId),
-          pendingRunCount = pendingRuns.size,
-          awaitingAckCount = awaitingRunAck.size,
-        )
-        if (shouldBuffer) {
-          val awaitingRequestId = awaitingRunAck.firstOrNull()
-          if (awaitingRequestId != null) earlyTerminalEventsByRunId[runId] = payloadJson
-          awaitingRequestId
-        } else {
-          null
-        }
-      }
-    } else {
-      null
-    }
-    if (bufferedForRequest != null) {
-      Log.d("ChatDbg", "handleChatEvent: buffered early terminal event runId=$runId awaiting=$bufferedForRequest")
-      return
-    }
-    // Re-read after the acknowledgement/buffering critical section so event matching
-    // sees whichever run ID is currently published.
     val pendingRunSnapshot = synchronized(pendingRuns) { pendingRuns.toSet() }
     val isPendingRun = runId != null && pendingRunSnapshot.contains(runId)
     // An untracked terminal event can belong to an older request. Never let it reload history
@@ -627,7 +598,6 @@ class ChatController(
       }
       _pendingRunCount.value = 0
     }
-    earlyTerminalEventsByRunId.clear()
     completedBeforeSendAck.clear()
     requestIdByGatewayRunId.clear()
   }
@@ -776,15 +746,6 @@ private fun JsonElement?.asLongOrNull(): Long? =
     else -> null
   }
 
-
-internal fun shouldBufferEarlyTerminalEvent(
-  isTerminalState: Boolean,
-  isPendingRun: Boolean,
-  pendingRunCount: Int,
-  awaitingAckCount: Int,
-): Boolean {
-  return isTerminalState && !isPendingRun && pendingRunCount == 1 && awaitingAckCount == 1
-}
 
 internal fun shouldAcceptChatTerminalEvent(
   isPendingRun: Boolean,
