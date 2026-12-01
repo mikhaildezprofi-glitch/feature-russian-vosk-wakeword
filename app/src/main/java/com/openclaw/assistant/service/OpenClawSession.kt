@@ -218,7 +218,7 @@ class OpenClawSession(
                         isUserDismissed = true
                         finish()
                     },
-                    onRetry = { startListening() },
+                    onRetry = { retrySession() },
                     onInterrupt = { interruptAndListen() }
                 )
             }
@@ -299,6 +299,7 @@ class OpenClawSession(
             currentState.value = AssistantState.ERROR
             errorMessage.value = context.getString(R.string.error_config_required)
             displayText.value = context.getString(R.string.config_required)
+            releaseSessionForegroundForError()
             return
         }
 
@@ -309,6 +310,7 @@ class OpenClawSession(
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = context.getString(R.string.error_gateway_not_connected)
                 displayText.value = context.getString(R.string.config_required)
+                releaseSessionForegroundForError()
                 return
             }
         }
@@ -317,6 +319,38 @@ class OpenClawSession(
         startListening(0L)
     }
     
+    /**
+     * A failed setup must not leave the foreground notification running or
+     * keep Vosk paused while the user is looking at the error/retry screen.
+     */
+    private fun releaseSessionForegroundForError() {
+        SessionForegroundService.stop(context)
+        releaseWakeLock()
+        sendResumeBroadcast()
+    }
+
+    private fun retrySession() {
+        if (!settings.isConfigured()) {
+            currentState.value = AssistantState.ERROR
+            errorMessage.value = context.getString(R.string.error_config_required)
+            displayText.value = context.getString(R.string.config_required)
+            return
+        }
+        if (isOpenClawVoiceTarget()) {
+            val nodeRuntime = (context.applicationContext as OpenClawApplication).nodeRuntime
+            if (!nodeRuntime.chatHealthOk.value) {
+                currentState.value = AssistantState.ERROR
+                errorMessage.value = context.getString(R.string.error_gateway_not_connected)
+                displayText.value = context.getString(R.string.config_required)
+                releaseSessionForegroundForError()
+                return
+            }
+        }
+        SessionForegroundService.start(context)
+        sendPauseBroadcast()
+        startListening()
+    }
+
     override fun onHide() {
         super.onHide()
 
@@ -369,27 +403,51 @@ class OpenClawSession(
     }
     
     override fun onDestroy() {
-        super.onDestroy()
-        lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_DESTROY)
+        // Invalidate delayed callbacks before cancelling all session work.
+        listeningAttemptId++
+        listeningJob?.cancel()
+        listeningJob = null
+        speakingJob?.cancel()
+        speakingJob = null
+        ownerVoiceDiagnosticJob?.cancel()
+        ownerVoiceDiagnosticJob = null
+        scope.cancel()
+
         cancelInitialFillerPhrase()
         cancelWaitPhraseTimer()
         stopThinkingSound()
         stopAuxiliarySpeech()
-        
-        ownerVoiceDiagnosticJob?.cancel()
-        ownerVoiceDiagnosticJob = null
-        // Resume Hotword (safety)
-        sendResumeBroadcast()
+        abandonAudioFocus()
+
+        if (this::speechManager.isInitialized) {
+            try {
+                speechManager.destroy()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to destroy SpeechRecognizerManager", e)
+            }
+        }
+        if (this::ttsManager.isInitialized) {
+            try {
+                ttsManager.shutdown()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to shut down TTSManager", e)
+            }
+        }
+
         try {
             context.unregisterReceiver(interruptReceiver)
         } catch (_: Exception) {
         }
 
         SessionForegroundService.stop(context)
-        ttsManager.shutdown()
-        toneGeneratorReleased.set(true)
-        toneGenerator.release()
+        // Resume Hotword (safety) after all session microphone owners are closed.
+        sendResumeBroadcast()
+        if (toneGeneratorReleased.compareAndSet(false, true)) {
+            toneGenerator.release()
+        }
         releaseWakeLock()
+        lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_DESTROY)
+        super.onDestroy()
     }
 
     private fun sendPauseBroadcast() {
