@@ -233,6 +233,8 @@ class HotwordService : Service(), VoskRecognitionListener {
             return START_NOT_STICKY
         }
 
+        retryJob?.cancel()
+        retryJob = null
         initVosk()
         return START_STICKY
     }
@@ -830,6 +832,8 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     private fun resumeHotwordDetection() {
         if (isSessionActive) return
+        retryJob?.cancel()
+        retryJob = null
         isListeningForCommand = false
         audioRetryCount = 0
         updateNotification()
