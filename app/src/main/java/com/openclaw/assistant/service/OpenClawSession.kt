@@ -711,7 +711,6 @@ class OpenClawSession(
                                     errorMessage.value = context.getString(R.string.error_speech_permissions)
                                     displayText.value = context.getString(R.string.error_speech_permissions)
                                     hasActuallySpoken = true
-                                    abandonAudioFocus()
                                     releaseSessionForegroundForError()
                                     return@collectLatest
                                 }
