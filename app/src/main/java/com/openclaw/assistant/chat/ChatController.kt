@@ -769,14 +769,6 @@ internal fun extractTerminalAssistantText(message: JsonElement?): String? {
   return text?.takeIf { it.isNotBlank() }
 }
 
-internal fun extractLatestAssistantMessage(messages: List<ChatMessage>): ChatMessage? {
-  return messages.lastOrNull { it.role == "assistant" }
-}
-
-internal fun isNewAssistantMessage(messageId: String?, previousMessageId: String?): Boolean {
-  return !messageId.isNullOrBlank() && messageId != previousMessageId
-}
-
 internal fun shouldAcceptChatTerminalEvent(
   isPendingRun: Boolean,
   hasPendingRuns: Boolean,
