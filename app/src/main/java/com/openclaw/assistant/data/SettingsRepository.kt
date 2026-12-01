@@ -58,6 +58,23 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_HOTWORD_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_HOTWORD_ENABLED, value).apply()
 
+    // Owner speaker embedding. Encrypted by EncryptedSharedPreferences; raw recordings are never stored.
+    var ownerVoiceProfile: String
+        get() = prefs.getString(KEY_OWNER_VOICE_PROFILE, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_OWNER_VOICE_PROFILE, value).apply()
+
+    fun clearOwnerVoiceProfile() {
+        prefs.edit().remove(KEY_OWNER_VOICE_PROFILE).apply()
+    }
+
+    // Language of the offline Vosk wake-word model. English remains the default.
+    var voskWakeLanguage: String
+        get() = prefs.getString(KEY_VOSK_WAKE_LANGUAGE, VOSK_LANGUAGE_ENGLISH) ?: VOSK_LANGUAGE_ENGLISH
+        set(value) = prefs.edit().putString(
+            KEY_VOSK_WAKE_LANGUAGE,
+            if (value == VOSK_LANGUAGE_RUSSIAN) VOSK_LANGUAGE_RUSSIAN else VOSK_LANGUAGE_ENGLISH
+        ).apply()
+
     // Wake word selection (preset or custom)
     var wakeWordPreset: String
         get() = prefs.getString(KEY_WAKE_WORD_PRESET, WAKE_WORD_OPEN_CLAW) ?: WAKE_WORD_OPEN_CLAW
@@ -115,14 +132,25 @@ class SettingsRepository(context: Context) {
 
     // Get the actual wake words list for Vosk
     fun getWakeWords(): List<String> {
-        return getWakeWordTargets().map { it.phrase }.distinct()
+        return getWakeWordTargets(voskWakeLanguage).map { it.phrase }.distinct()
     }
 
-    fun getWakeWordTargets(): List<WakeWordTarget> {
+    fun getWakeWordTargets(language: String = VOSK_LANGUAGE_ENGLISH): List<WakeWordTarget> {
         ensureDualWakeWordsMigrated()
+        val openClawPhrase = openClawWakeWord
+        val hermesPhrase = hermesWakeWord
+        val useRussianDefaults = language == VOSK_LANGUAGE_RUSSIAN
         return listOf(
-            WakeWordTarget(openClawWakeWord, VOICE_TARGET_OPENCLAW, openClawWakeSound),
-            WakeWordTarget(hermesWakeWord, VOICE_TARGET_HERMES, hermesWakeSound)
+            WakeWordTarget(
+                if (useRussianDefaults && openClawPhrase == DEFAULT_OPENCLAW_WAKE_WORD) DEFAULT_OPENCLAW_WAKE_WORD_RU else openClawPhrase,
+                VOICE_TARGET_OPENCLAW,
+                openClawWakeSound
+            ),
+            WakeWordTarget(
+                if (useRussianDefaults && hermesPhrase == DEFAULT_HERMES_WAKE_WORD) DEFAULT_HERMES_WAKE_WORD_RU else hermesPhrase,
+                VOICE_TARGET_HERMES,
+                hermesWakeSound
+            )
         ).filter { it.phrase.isNotBlank() }
     }
 
@@ -198,6 +226,11 @@ class SettingsRepository(context: Context) {
     var ttsEngine: String
         get() = prefs.getString(KEY_TTS_ENGINE, "") ?: ""
         set(value) = prefs.edit().putString(KEY_TTS_ENGINE, value).apply()
+
+    // Android TTS voice name; empty means automatic voice selection.
+    var ttsVoiceName: String
+        get() = prefs.getString(KEY_TTS_VOICE_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_TTS_VOICE_NAME, value).apply()
     
     // TTS Type (local, elevenlabs, openai, voicevox)
     var ttsType: String
@@ -406,6 +439,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_RESUME_LATEST_SESSION = "resume_latest_session"
         private const val KEY_TTS_SPEED = "tts_speed"
         private const val KEY_TTS_ENGINE = "tts_engine"
+        private const val KEY_TTS_VOICE_NAME = "tts_voice_name"
         private const val KEY_GATEWAY_PORT = "gateway_port"
         private const val KEY_DEFAULT_AGENT_ID = "default_agent_id"
         private const val KEY_USE_NODE_CHAT = "use_node_chat"
@@ -416,6 +450,8 @@ class SettingsRepository(context: Context) {
         private const val KEY_FILLER_PHRASES_ENABLED = "filler_phrases_enabled"
         private const val KEY_TTS_BARGE_IN_ENABLED = "tts_barge_in_enabled"
         private const val KEY_WAKE_WORD_DEBUG_ENABLED = "wake_word_debug_enabled"
+        private const val KEY_VOSK_WAKE_LANGUAGE = "vosk_wake_language"
+        private const val KEY_OWNER_VOICE_PROFILE = "owner_voice_profile"
         private const val KEY_MEDIA_BUTTON_ENABLED = "media_button_enabled"
         private const val KEY_DISMISSED_UPDATE_VERSION = "dismissed_update_version"
         private const val KEY_SPEECH_LANGUAGE = "speech_language"
@@ -445,8 +481,13 @@ class SettingsRepository(context: Context) {
         const val WAKE_WORD_COMPUTER = "computer"
         const val WAKE_WORD_CUSTOM = "custom"
 
+        const val VOSK_LANGUAGE_ENGLISH = "en"
+        const val VOSK_LANGUAGE_RUSSIAN = "ru"
+
         const val DEFAULT_OPENCLAW_WAKE_WORD = "hey claw"
         const val DEFAULT_HERMES_WAKE_WORD = "hey hermes"
+        const val DEFAULT_OPENCLAW_WAKE_WORD_RU = "эй кло"
+        const val DEFAULT_HERMES_WAKE_WORD_RU = "эй гермес"
         const val VOICE_TARGET_OPENCLAW = "openclaw"
         const val VOICE_TARGET_HERMES = "hermes"
         const val WAKE_SOUND_NONE = "none"

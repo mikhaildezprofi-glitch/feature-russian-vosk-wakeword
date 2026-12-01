@@ -266,6 +266,7 @@ fun SettingsScreen(
     var openClawWakeSound by rememberSaveable { mutableStateOf(settings.openClawWakeSound) }
     var hermesWakeSound by rememberSaveable { mutableStateOf(settings.hermesWakeSound) }
     var wakeWordSensitivity by rememberSaveable { mutableStateOf(settings.wakeWordSensitivity) }
+    var voskWakeLanguage by rememberSaveable { mutableStateOf(settings.voskWakeLanguage) }
     var speechSilenceTimeout by rememberSaveable { mutableStateOf(settings.speechSilenceTimeout.toFloat().coerceIn(5000f, 30000f)) }
     var speechLanguage by rememberSaveable { mutableStateOf(settings.speechLanguage) }
     var appLanguage by rememberSaveable { mutableStateOf(settings.appLanguage) }
@@ -277,6 +278,7 @@ fun SettingsScreen(
 
     var showAuthToken by rememberSaveable { mutableStateOf(false) }
     var showLanguageMenu by rememberSaveable { mutableStateOf(false) }
+    var showVoskLanguageMenu by rememberSaveable { mutableStateOf(false) }
     var showDisplayLanguageMenu by rememberSaveable { mutableStateOf(false) }
     var wakewordConnectionType by rememberSaveable { mutableStateOf(settings.wakewordConnectionType) }
 
@@ -303,7 +305,10 @@ fun SettingsScreen(
 
     // TTS Engines
     var ttsEngine by rememberSaveable { mutableStateOf(settings.ttsEngine) }
-    
+    var ttsVoiceName by rememberSaveable { mutableStateOf(settings.ttsVoiceName) }
+    var showVoiceMenu by rememberSaveable { mutableStateOf(false) }
+    var availableVoices by remember { mutableStateOf<List<com.openclaw.assistant.speech.TTSEngineUtils.VoiceInfo>>(emptyList()) }
+
     // TTS Settings
     var ttsType by rememberSaveable { mutableStateOf(settings.ttsType) }
     var showTtsTypeMenu by rememberSaveable { mutableStateOf(false) }
@@ -384,6 +389,20 @@ fun SettingsScreen(
 
     LaunchedEffect(Unit) {
         availableEngines = com.openclaw.assistant.speech.TTSEngineUtils.getAvailableEngines(context)
+    }
+
+    LaunchedEffect(ttsEngine, speechLanguage, ttsType) {
+        if (ttsType == SettingsRepository.TTS_TYPE_LOCAL) {
+            availableVoices = runCatching {
+                com.openclaw.assistant.speech.TTSEngineUtils.getAvailableVoices(
+                    context = context,
+                    engineName = ttsEngine,
+                    languageTag = speechLanguage
+                )
+            }.getOrDefault(emptyList())
+        } else {
+            availableVoices = emptyList()
+        }
     }
 
     // Fetch agent list on screen open if already connected
@@ -503,6 +522,7 @@ fun SettingsScreen(
                                 settings.ttsEnabled = ttsEnabled
                                 settings.ttsSpeed = ttsSpeed
                                 settings.ttsEngine = ttsEngine
+                                settings.ttsVoiceName = ttsVoiceName
                                 settings.ttsType = ttsType
                                 settings.elevenLabsApiKey = elevenLabsApiKey
                                 settings.elevenLabsVoiceId = elevenLabsVoiceId
@@ -521,6 +541,7 @@ fun SettingsScreen(
                                 settings.openClawWakeSound = openClawWakeSound
                                 settings.hermesWakeSound = hermesWakeSound
                                 settings.wakeWordSensitivity = wakeWordSensitivity
+                                settings.voskWakeLanguage = voskWakeLanguage
                                 settings.wakewordConnectionType = wakewordConnectionType
                                 settings.speechSilenceTimeout = speechSilenceTimeout.toLong()
                                 settings.speechLanguage = speechLanguage
@@ -1281,7 +1302,7 @@ fun SettingsScreen(
                             else -> {
                                 // System TTS - show engine selection
                                 Spacer(modifier = Modifier.height(16.dp))
-                                
+
                                 ExposedDropdownMenuBox(
                                     expanded = showEngineMenu,
                                     onExpandedChange = { showEngineMenu = it }
@@ -1309,6 +1330,7 @@ fun SettingsScreen(
                                             text = { Text(stringResource(R.string.tts_engine_auto)) },
                                             onClick = {
                                                 ttsEngine = ""
+                                                ttsVoiceName = ""
                                                 showEngineMenu = false
                                             },
                                             leadingIcon = {
@@ -1323,10 +1345,65 @@ fun SettingsScreen(
                                                 text = { Text(engine.label) },
                                                 onClick = {
                                                     ttsEngine = engine.name
+                                                    ttsVoiceName = ""
                                                     showEngineMenu = false
                                                 },
                                                 leadingIcon = {
                                                     if (ttsEngine == engine.name) {
+                                                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                ExposedDropdownMenuBox(
+                                    expanded = showVoiceMenu,
+                                    onExpandedChange = { showVoiceMenu = it }
+                                ) {
+                                    val selectedVoiceLabel = if (ttsVoiceName.isBlank()) {
+                                        stringResource(R.string.tts_voice_auto)
+                                    } else {
+                                        availableVoices.firstOrNull { it.name == ttsVoiceName }?.label ?: ttsVoiceName
+                                    }
+
+                                    OutlinedTextField(
+                                        value = selectedVoiceLabel,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text(stringResource(R.string.tts_voice_label)) },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showVoiceMenu) },
+                                        modifier = Modifier.fillMaxWidth().menuAnchor()
+                                    )
+
+                                    ExposedDropdownMenu(
+                                        expanded = showVoiceMenu,
+                                        onDismissRequest = { showVoiceMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.tts_voice_auto)) },
+                                            onClick = {
+                                                ttsVoiceName = ""
+                                                showVoiceMenu = false
+                                            },
+                                            leadingIcon = {
+                                                if (ttsVoiceName.isBlank()) {
+                                                    Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                }
+                                            }
+                                        )
+                                        availableVoices.forEach { voice ->
+                                            DropdownMenuItem(
+                                                text = { Text(voice.label) },
+                                                onClick = {
+                                                    ttsVoiceName = voice.name
+                                                    showVoiceMenu = false
+                                                },
+                                                leadingIcon = {
+                                                    if (ttsVoiceName == voice.name) {
                                                         Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                                     }
                                                 }
@@ -1573,6 +1650,92 @@ fun SettingsScreen(
                                 steps = 19,
                                 modifier = Modifier.fillMaxWidth()
                             )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        ExposedDropdownMenuBox(
+                            expanded = showVoskLanguageMenu,
+                            onExpandedChange = { showVoskLanguageMenu = it }
+                        ) {
+                            val selectedVoskLanguageLabel = when (voskWakeLanguage) {
+                                SettingsRepository.VOSK_LANGUAGE_RUSSIAN -> stringResource(R.string.vosk_language_russian)
+                                else -> stringResource(R.string.vosk_language_english)
+                            }
+                            OutlinedTextField(
+                                value = selectedVoskLanguageLabel,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text(stringResource(R.string.vosk_language_label)) },
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = showVoskLanguageMenu)
+                                },
+                                modifier = Modifier.fillMaxWidth().menuAnchor()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = showVoskLanguageMenu,
+                                onDismissRequest = { showVoskLanguageMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.vosk_language_english)) },
+                                    onClick = {
+                                        if (voskWakeLanguage == SettingsRepository.VOSK_LANGUAGE_RUSSIAN) {
+                                            if (openClawWakeWord == SettingsRepository.DEFAULT_OPENCLAW_WAKE_WORD_RU) {
+                                                openClawWakeWord = SettingsRepository.DEFAULT_OPENCLAW_WAKE_WORD
+                                            }
+                                            if (hermesWakeWord == SettingsRepository.DEFAULT_HERMES_WAKE_WORD_RU) {
+                                                hermesWakeWord = SettingsRepository.DEFAULT_HERMES_WAKE_WORD
+                                            }
+                                        }
+                                        voskWakeLanguage = SettingsRepository.VOSK_LANGUAGE_ENGLISH
+                                        showVoskLanguageMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.vosk_language_russian)) },
+                                    onClick = {
+                                        if (voskWakeLanguage == SettingsRepository.VOSK_LANGUAGE_ENGLISH) {
+                                            if (openClawWakeWord == SettingsRepository.DEFAULT_OPENCLAW_WAKE_WORD) {
+                                                openClawWakeWord = SettingsRepository.DEFAULT_OPENCLAW_WAKE_WORD_RU
+                                            }
+                                            if (hermesWakeWord == SettingsRepository.DEFAULT_HERMES_WAKE_WORD) {
+                                                hermesWakeWord = SettingsRepository.DEFAULT_HERMES_WAKE_WORD_RU
+                                            }
+                                        }
+                                        voskWakeLanguage = SettingsRepository.VOSK_LANGUAGE_RUSSIAN
+                                        showVoskLanguageMenu = false
+                                    }
+                                )
+                            }
+                        }
+                        Text(
+                            stringResource(R.string.vosk_language_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.Gray
+                        )
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                stringResource(R.string.owner_voice_enroll_status),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.Gray
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            context,
+                                            com.openclaw.assistant.service.OwnerVoiceEnrollmentActivity::class.java
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(stringResource(R.string.owner_voice_enroll_button))
+                            }
                         }
 
                         HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), thickness = 0.5.dp)

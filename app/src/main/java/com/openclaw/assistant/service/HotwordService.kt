@@ -29,7 +29,6 @@ import kotlinx.coroutines.*
 import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener as VoskRecognitionListener
-import org.vosk.android.SpeechService
 import org.vosk.android.StorageService
 import java.io.IOException
 import org.json.JSONObject
@@ -44,7 +43,9 @@ class HotwordService : Service(), VoskRecognitionListener {
         private const val NOTIFICATION_ID = 1001
         private const val CHANNEL_ID = "hotword_channel"
         private const val SAMPLE_RATE = 16000.0f
+        private const val AUDIO_STABILITY_WINDOW_MS = 30_000L
         const val ACTION_RESUME_HOTWORD = "com.openclaw.assistant.ACTION_RESUME_HOTWORD"
+        const val ACTION_RESUME_HOTWORD_FOR_BARGE_IN = "com.openclaw.assistant.ACTION_RESUME_HOTWORD_FOR_BARGE_IN"
         const val ACTION_PAUSE_HOTWORD = "com.openclaw.assistant.ACTION_PAUSE_HOTWORD"
         
         fun start(context: Context) {
@@ -77,19 +78,24 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     
-    private var model: Model? = null
-    private var speechService: SpeechService? = null
+    @Volatile private var model: Model? = null
+    private var modelInitJob: Job? = null
+    private var speechService: VoskAudioRecordService? = null
     
     private lateinit var settings: SettingsRepository
 
     @Volatile private var isListeningForCommand = false
     @Volatile private var isSessionActive = false
+    @Volatile private var isTtsBargeInWindow = false
     @Volatile private var pendingInterruptLaunch = false
+    // Invalidates delayed wake-word launches when a newer session-control event wins.
+    @Volatile private var interruptLaunchGeneration = 0L
     private var audioRetryCount = 0
-    private val MAX_AUDIO_RETRIES = 5
     private var watchdogJob: Job? = null
-    private var errorRecoveryJob: Job? = null
+    private var audioStabilityJob: Job? = null
     private var retryJob: Job? = null
+    private var previousUncaughtExceptionHandler: Thread.UncaughtExceptionHandler? = null
+    private var installedUncaughtExceptionHandler: Thread.UncaughtExceptionHandler? = null
     private val SESSION_TIMEOUT_MS = 5 * 60 * 1000L // 5 minutes
 
     private fun debugLog(message: String) {
@@ -102,9 +108,12 @@ class HotwordService : Service(), VoskRecognitionListener {
                 ACTION_PAUSE_HOTWORD -> {
                     Log.d(TAG, "Pause signal received")
                     debugLog("Session started — hotword paused")
+                    interruptLaunchGeneration++
                     pendingInterruptLaunch = false
                     isSessionActive = true
-                    speechService?.stop()
+                    isTtsBargeInWindow = false
+                    // Preserve a wake snapshot, but discard any live rolling audio.
+                    OwnerVoiceAudioBuffer.discardLiveFrames()
                     speechService?.shutdown()
                     speechService = null
                     isListeningForCommand = false
@@ -114,20 +123,36 @@ class HotwordService : Service(), VoskRecognitionListener {
                     Log.d(TAG, "Resume signal received")
                     debugLog("Session ended — resuming hotword")
                     cancelWatchdog()
+                    interruptLaunchGeneration++
                     pendingInterruptLaunch = false
                     // Reset both flags to ensure clean state
                     isSessionActive = false
+                    isTtsBargeInWindow = false
                     isListeningForCommand = false
 
                     // Ensure speechService is cleaned up
                     speechService?.let {
                         try {
-                            it.stop()
                             it.shutdown()
                         } catch (e: Exception) { /* ignore */ }
                     }
                     speechService = null
+                    // Drop any wake snapshot not consumed by a completed session.
+                    OwnerVoiceAudioBuffer.clear()
 
+                    resumeHotwordDetection()
+                }
+                ACTION_RESUME_HOTWORD_FOR_BARGE_IN -> {
+                    Log.d(TAG, "TTS barge-in listening window opened")
+                    cancelWatchdog()
+                    interruptLaunchGeneration++
+                    pendingInterruptLaunch = false
+                    isSessionActive = false
+                    isTtsBargeInWindow = true
+                    isListeningForCommand = false
+                    speechService?.shutdown()
+                    speechService = null
+                    OwnerVoiceAudioBuffer.clear()
                     resumeHotwordDetection()
                 }
             }
@@ -138,8 +163,8 @@ class HotwordService : Service(), VoskRecognitionListener {
         super.onCreate()
 
         // Safety net: catch uncaught Vosk thread crashes to prevent app-wide crash
-        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        previousUncaughtExceptionHandler = Thread.getDefaultUncaughtExceptionHandler()
+        val handler = Thread.UncaughtExceptionHandler { thread, throwable ->
             val isVoskCrash = throwable.stackTrace.any {
                 it.className.startsWith("org.vosk")
             }
@@ -151,31 +176,26 @@ class HotwordService : Service(), VoskRecognitionListener {
                     }
                     getSharedPreferences("hotword_prefs", Context.MODE_PRIVATE)
                         .edit().putBoolean("vosk_unsupported", true).apply()
-                    // Don't resume - device doesn't support Vosk
-                } else if (throwable is RuntimeException && throwable.message == "error reading audio buffer") {
-                    // Mic unavailability during Vosk read — use exponential backoff to avoid
-                    // tight restart loops when the mic is persistently unavailable.
-                    speechService = null
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        if (!isSessionActive) {
-                            scheduleAudioRetry()
-                        }
-                    }
+                    // Don't resume - device does not support Vosk.
                 } else {
                     if (BuildConfig.FIREBASE_ENABLED) {
                         FirebaseCrashlytics.getInstance().recordException(throwable)
                     }
-                    speechService = null
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         if (!isSessionActive) {
-                            resumeHotwordDetection()
+                            val failedService = speechService
+                            speechService = null
+                            failedService?.shutdown()
+                            scheduleAudioRetry()
                         }
                     }
                 }
             } else {
-                previousHandler?.uncaughtException(thread, throwable)
+                previousUncaughtExceptionHandler?.uncaughtException(thread, throwable)
             }
         }
+        installedUncaughtExceptionHandler = handler
+        Thread.setDefaultUncaughtExceptionHandler(handler)
 
         settings = SettingsRepository.getInstance(this)
 
@@ -183,6 +203,7 @@ class HotwordService : Service(), VoskRecognitionListener {
         
         val filter = IntentFilter().apply {
             addAction(ACTION_RESUME_HOTWORD)
+            addAction(ACTION_RESUME_HOTWORD_FOR_BARGE_IN)
             addAction(ACTION_PAUSE_HOTWORD)
         }
         ContextCompat.registerReceiver(this, controlReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -217,6 +238,8 @@ class HotwordService : Service(), VoskRecognitionListener {
             return START_NOT_STICKY
         }
 
+        retryJob?.cancel()
+        retryJob = null
         initVosk()
         return START_STICKY
     }
@@ -225,30 +248,33 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        Log.w(TAG, "Task removed. Scheduling restart.")
-        val restartIntent = Intent(applicationContext, HotwordService::class.java)
-        val pendingIntent = PendingIntent.getService(
-            applicationContext,
-            1,
-            restartIntent,
-            PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val alarmManager = getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
-        alarmManager.setAndAllowWhileIdle(
-            android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
-            android.os.SystemClock.elapsedRealtime() + 3000,
-            pendingIntent
-        )
+        // Do not schedule a background service restart through AlarmManager.
+        // Android 12+ restricts background foreground-service starts, and a
+        // microphone FGS cannot rely on this PendingIntent as a restart path.
+        // The service already returns START_STICKY for system-managed recovery.
+        Log.w(TAG, "Task removed. Leaving recovery to the foreground-service lifecycle.")
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        interruptLaunchGeneration++
+        pendingInterruptLaunch = false
         cancelWatchdog()
         try {
             unregisterReceiver(controlReceiver)
         } catch (e: Exception) {}
         scope.cancel()
+        audioStabilityJob?.cancel()
+        retryJob?.cancel()
         speechService?.shutdown()
+        speechService = null
+        model?.close()
+        model = null
+        if (Thread.getDefaultUncaughtExceptionHandler() === installedUncaughtExceptionHandler) {
+            Thread.setDefaultUncaughtExceptionHandler(previousUncaughtExceptionHandler)
+        }
+        installedUncaughtExceptionHandler = null
+        previousUncaughtExceptionHandler = null
     }
 
     private fun showPermissionNotification() {
@@ -327,6 +353,9 @@ class HotwordService : Service(), VoskRecognitionListener {
             if (!isSessionActive) startHotwordListening()
             return
         }
+        // onStartCommand can be called repeatedly while model preparation is still
+        // running. Keep one loader so we never construct competing native Models.
+        if (modelInitJob?.isActive == true) return
         debugLog("Vosk: initializing model...")
         val prefs = getSharedPreferences("hotword_prefs", Context.MODE_PRIVATE)
 
@@ -352,17 +381,26 @@ class HotwordService : Service(), VoskRecognitionListener {
             }
         }
 
-        scope.launch(Dispatchers.IO) {
+        modelInitJob = scope.launch(Dispatchers.IO) {
+            var loadedModel: Model? = null
             try {
-                val modelPath = copyAssets()
+                val selectedLanguage = settings.voskWakeLanguage
+                debugLog("Vosk: preparing ${selectedLanguage.uppercase()} wake-word model")
+                val modelPath = if (selectedLanguage == SettingsRepository.VOSK_LANGUAGE_RUSSIAN) {
+                    VoskModelManager.ensureRussianModel(filesDir)
+                } else {
+                    copyAssets()
+                }
                 if (modelPath != null) {
                     debugLog("Vosk: model loaded — starting listener")
-                    model = Model(modelPath)
+                    loadedModel = Model(modelPath)
                     withContext(Dispatchers.Main) {
+                        model = loadedModel
+                        loadedModel = null
                         if (!isSessionActive) startHotwordListening()
                     }
                 } else {
-                    debugLog("Vosk: model copy failed")
+                    debugLog("Vosk: model preparation failed")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -390,6 +428,10 @@ class HotwordService : Service(), VoskRecognitionListener {
                         recordException(e)
                     }
                 }
+            } finally {
+                // If service destruction/cancellation wins after native construction,
+                // do not leak a Model that was never transferred to the service field.
+                loadedModel?.close()
             }
         }
     }
@@ -417,18 +459,37 @@ class HotwordService : Service(), VoskRecognitionListener {
             return targetDir.absolutePath
         }
 
+        val stagingDir = java.io.File(filesDir, "model.staging")
+        val backupDir = java.io.File(filesDir, "model.backup")
         try {
-            if (targetDir.exists()) {
-                targetDir.deleteRecursively()
+            stagingDir.deleteRecursively()
+            if (!stagingDir.mkdirs() && !stagingDir.isDirectory) return null
+
+            val copied = copyAssetFolder(assets, "model", stagingDir.absolutePath)
+            if (!copied || stagingDir.list()?.isNotEmpty() != true) {
+                stagingDir.deleteRecursively()
+                return null
             }
 
-            val success = copyAssetFolder(assets, "model", targetDir.absolutePath)
-            if (success) {
-                prefs.edit().putInt("model_version", currentVersion).apply()
-                return targetDir.absolutePath
+            backupDir.deleteRecursively()
+            val hadPreviousModel = targetDir.exists()
+            if (hadPreviousModel && !targetDir.renameTo(backupDir)) {
+                stagingDir.deleteRecursively()
+                return null
             }
-            return null
+
+            if (!stagingDir.renameTo(targetDir)) {
+                if (hadPreviousModel) backupDir.renameTo(targetDir)
+                stagingDir.deleteRecursively()
+                return null
+            }
+
+            backupDir.deleteRecursively()
+            prefs.edit().putInt("model_version", currentVersion).apply()
+            return targetDir.absolutePath
         } catch (e: Exception) {
+            stagingDir.deleteRecursively()
+            if (!targetDir.exists() && backupDir.exists()) backupDir.renameTo(targetDir)
             return null
         }
     }
@@ -474,7 +535,6 @@ class HotwordService : Service(), VoskRecognitionListener {
         // Clean up any existing speechService to prevent resource leak
         speechService?.let {
             try {
-                it.stop()
                 it.shutdown()
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clean up existing speechService", e)
@@ -522,18 +582,43 @@ class HotwordService : Service(), VoskRecognitionListener {
             return
         }
         testRecord.release()
-        audioRetryCount = 0
 
         try {
             // Get wake words from settings; add [unk] so Vosk can absorb non-matching speech
-            val wakeWords = settings.getWakeWordTargets().map { it.phrase }
+            val wakeWords = settings.getWakeWordTargets(settings.voskWakeLanguage).map { it.phrase }
             val wakeWordsJson = (wakeWords + "[unk]").joinToString("\", \"", "[\"", "\"]")
             Log.d(TAG, "Starting hotword detection with words: $wakeWordsJson")
             debugLog("Listening for: ${wakeWords.joinToString()} (sensitivity=${settings.wakeWordSensitivity})")
 
             val rec = Recognizer(model, SAMPLE_RATE, wakeWordsJson)
-            speechService = SpeechService(rec, SAMPLE_RATE)
-            speechService?.startListening(this)
+            OwnerVoiceAudioBuffer.clear()
+            val audioService = VoskAudioRecordService(rec, SAMPLE_RATE)
+            audioService.audioFrameListener = if (settings.ownerVoiceProfile.isNotBlank()) {
+                VoskAudioRecordService.AudioFrameListener { frame ->
+                    try {
+                        OwnerVoiceAudioBuffer.addFrame(frame)
+                    } finally {
+                        frame.fill(0)
+                    }
+                }
+            } else {
+                null
+            }
+            speechService = audioService
+            if (!audioService.startListening(this)) {
+                speechService = null
+                audioService.shutdown()
+                Log.w(TAG, "Vosk audio worker did not start; scheduling retry")
+                scheduleAudioRetry()
+                return
+            }
+            audioStabilityJob?.cancel()
+            audioStabilityJob = scope.launch {
+                delay(AUDIO_STABILITY_WINDOW_MS)
+                if (speechService === audioService && !isSessionActive) {
+                    audioRetryCount = 0
+                }
+            }
             Log.d(TAG, "Hotword listening started")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start hotword listening", e)
@@ -544,20 +629,20 @@ class HotwordService : Service(), VoskRecognitionListener {
     }
 
     private fun scheduleAudioRetry() {
-        if (audioRetryCount >= MAX_AUDIO_RETRIES) {
-            Log.e(TAG, "Max audio retries ($MAX_AUDIO_RETRIES) exceeded. Giving up.")
-            debugLog("Mic unavailable after $MAX_AUDIO_RETRIES retries — giving up")
-            audioRetryCount = 0
+        val nextAttempt = audioRetryCount + 1
+        val delayMs = AudioRetryPolicy.delayForAttempt(nextAttempt)
+        if (delayMs == null) {
+            Log.e(TAG, "Max audio retries (${AudioRetryPolicy.MAX_ATTEMPTS}) exceeded. Giving up.")
+            debugLog("Mic unavailable after ${AudioRetryPolicy.MAX_ATTEMPTS} retries — giving up")
             showMicUnavailableNotification()
             if (BuildConfig.FIREBASE_ENABLED) {
                 FirebaseCrashlytics.getInstance().recordException(
-                    RuntimeException("Microphone unavailable after $MAX_AUDIO_RETRIES retries")
+                    RuntimeException("Microphone unavailable after ${AudioRetryPolicy.MAX_ATTEMPTS} retries")
                 )
             }
             return
         }
-        audioRetryCount++
-        val delayMs = (2000L * audioRetryCount).coerceAtMost(10000L)
+        audioRetryCount = nextAttempt
         Log.w(TAG, "Scheduling audio retry #$audioRetryCount in ${delayMs}ms")
         debugLog("Mic unavailable — retry #$audioRetryCount in ${delayMs}ms")
         retryJob?.cancel()
@@ -596,7 +681,7 @@ class HotwordService : Service(), VoskRecognitionListener {
                 val text = json.optString("text", "")
 
                 // Check against configured wake words with confidence threshold
-                val wakeWordTargets = settings.getWakeWordTargets()
+                val wakeWordTargets = settings.getWakeWordTargets(settings.voskWakeLanguage)
                 var maxConfidence = 0f
                 var detectedTarget: SettingsRepository.WakeWordTarget? = null
                 wakeWordTargets.forEach { target ->
@@ -631,13 +716,17 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     override fun onError(exception: Exception?) {
         Log.e(TAG, "Vosk Error: " + exception?.message)
-        debugLog("Vosk error: ${exception?.message} — recovering in 3s")
+        debugLog("Vosk error: ${exception?.message} — scheduling microphone recovery")
         if (isSessionActive) return
-        errorRecoveryJob?.cancel()
-        errorRecoveryJob = scope.launch {
-            delay(3000)
-            if (!isSessionActive) resumeHotwordDetection()
-        }
+
+        // The worker has exited, but the service object still owns AudioRecord and
+        // the native Recognizer. Clear and close it before scheduling a replacement.
+        audioStabilityJob?.cancel()
+        audioStabilityJob = null
+        val failedService = speechService
+        speechService = null
+        failedService?.shutdown()
+        scheduleAudioRetry()
     }
 
     override fun onTimeout() {
@@ -648,7 +737,13 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     private fun onHotwordDetected(target: SettingsRepository.WakeWordTarget) {
         if (isListeningForCommand || (isSessionActive && !settings.ttsBargeInEnabled)) return
+        // Only an already-active voice session needs the barge-in handoff grace period.
+        // A fresh wake-word launch must not inherit that unrelated 350 ms delay.
+        val sessionWasActive = isSessionActive || isTtsBargeInWindow
+        isTtsBargeInWindow = false
         isListeningForCommand = true
+        // Freeze the recent Vosk PCM before stopping its microphone stream.
+        OwnerVoiceAudioBuffer.captureForWake()
         startWatchdog()
 
         Log.d(TAG, "Hotword Detected! Triggering ${target.target} Assistant Overlay or Barge-in...")
@@ -658,6 +753,7 @@ class HotwordService : Service(), VoskRecognitionListener {
         val interruptIntent = Intent("com.openclaw.assistant.ACTION_INTERRUPT_TTS")
         interruptIntent.setPackage(packageName)
         sendBroadcast(interruptIntent)
+        val launchGeneration = ++interruptLaunchGeneration
         pendingInterruptLaunch = true
 
         // Stop service on Main thread to avoid race conditions
@@ -665,7 +761,6 @@ class HotwordService : Service(), VoskRecognitionListener {
             // Ensure speechService is safely stopped
             speechService?.let {
                 try {
-                    it.stop()
                     it.shutdown()
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to stop speech service", e)
@@ -673,10 +768,12 @@ class HotwordService : Service(), VoskRecognitionListener {
             }
             speechService = null
 
-            delay(350) // Give an existing session a moment to claim the interrupt
+            if (sessionWasActive) {
+                delay(350) // Give an existing session a moment to claim the interrupt
+            }
 
-            if (!pendingInterruptLaunch) {
-                Log.d(TAG, "Barge-in handled by existing session")
+            if (!pendingInterruptLaunch || interruptLaunchGeneration != launchGeneration) {
+                Log.d(TAG, "Wake-word launch superseded by a newer session-control event")
                 return@launch
             }
             pendingInterruptLaunch = false
@@ -734,6 +831,8 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     private fun resumeHotwordDetection() {
         if (isSessionActive) return
+        retryJob?.cancel()
+        retryJob = null
         isListeningForCommand = false
         audioRetryCount = 0
         updateNotification()
@@ -748,11 +847,35 @@ class HotwordService : Service(), VoskRecognitionListener {
     private fun startWatchdog() {
         watchdogJob?.cancel()
         watchdogJob = scope.launch {
-            delay(SESSION_TIMEOUT_MS)
-            Log.w(TAG, "Watchdog timeout! Auto-resuming hotword detection.")
-            isSessionActive = false
-            isListeningForCommand = false
-            resumeHotwordDetection()
+            while (isActive) {
+                delay(SESSION_TIMEOUT_MS)
+
+                // A live foreground session may legitimately exceed five minutes.
+                // Do not reopen Vosk while SpeechRecognizer/TTS still owns the mic.
+                if (isSessionForegroundServiceRunning()) {
+                    Log.d(TAG, "Watchdog check: voice session is still active; keeping hotword paused")
+                    continue
+                }
+
+                Log.w(TAG, "Watchdog timeout: no active voice foreground service; recovering hotword")
+                isSessionActive = false
+                isListeningForCommand = false
+                resumeHotwordDetection()
+                break
+            }
+        }
+    }
+
+    /**
+     * getRunningServices is deprecated for general app discovery, but Android
+     * continues to expose the caller's own running services. We only inspect
+     * this app's SessionForegroundService as a liveness signal.
+     */
+    @Suppress("DEPRECATION")
+    private fun isSessionForegroundServiceRunning(): Boolean {
+        val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        return activityManager.getRunningServices(Int.MAX_VALUE).any { service ->
+            service.service.className == SessionForegroundService::class.java.name
         }
     }
 

@@ -55,6 +55,25 @@ class SessionForegroundService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private val wakeLockHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile private var stopping = false
+    private val wakeLockRenewal = object : Runnable {
+        override fun run() {
+            if (stopping) return
+            // Timed WakeLocks do not extend when acquire() is called while held.
+            // Release and reacquire before the five-minute timeout instead.
+            try {
+                releaseWakeLock()
+                acquireWakeLock()
+            } catch (e: RuntimeException) {
+                // The foreground service remains valid even if the optional CPU
+                // lock cannot be renewed; do not crash the service from Handler.
+                Log.w(TAG, "WakeLock renewal failed", e)
+            } finally {
+                if (!stopping) wakeLockHandler.postDelayed(this, 4 * 60 * 1000L)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -85,12 +104,23 @@ class SessionForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        acquireWakeLock()
+        stopping = false
+        try {
+            acquireWakeLock()
+        } catch (e: RuntimeException) {
+            // Microphone foreground operation must not fail solely because the
+            // optional CPU WakeLock could not be acquired.
+            Log.w(TAG, "Unable to acquire session WakeLock", e)
+        }
+        wakeLockHandler.removeCallbacks(wakeLockRenewal)
+        wakeLockHandler.postDelayed(wakeLockRenewal, 4 * 60 * 1000L)
         Log.d(TAG, "Session foreground service started")
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        stopping = true
+        wakeLockHandler.removeCallbacks(wakeLockRenewal)
         releaseWakeLock()
         Log.d(TAG, "Session foreground service stopped")
         super.onDestroy()

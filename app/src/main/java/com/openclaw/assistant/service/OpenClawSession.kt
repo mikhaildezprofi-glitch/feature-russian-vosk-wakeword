@@ -45,6 +45,7 @@ import com.openclaw.assistant.OpenClawApplication
 import com.openclaw.assistant.backend.VoiceBackendSelector
 import com.openclaw.assistant.data.SettingsRepository
 import com.openclaw.assistant.api.OpenClawClient
+import com.openclaw.assistant.speech.SpeechRecognizerRecoveryPolicy
 import com.openclaw.assistant.speech.SpeechRecognizerManager
 import com.openclaw.assistant.speech.TTSManager
 import com.openclaw.assistant.speech.TTSState
@@ -88,6 +89,8 @@ class OpenClawSession(
     // Repository
     private val chatRepository = com.openclaw.assistant.data.repository.ChatRepository.getInstance(context)
     private var currentSessionId: String? = null
+    // Invalidates delayed UI callbacks from older recognition attempts.
+    private var listeningAttemptId = 0L
     
     private var scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var initialFillerPhraseJob: Job? = null
@@ -127,6 +130,7 @@ class OpenClawSession(
 
     // WakeLock to keep CPU alive during voice conversation when screen is off
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wakeLockRenewalJob: Job? = null
 
     override fun onCreate() {
         Log.e(TAG, "Session onCreate start")
@@ -182,6 +186,7 @@ class OpenClawSession(
 
     // AudioFocus management
     private var audioFocusRequest: android.media.AudioFocusRequest? = null
+    private var legacyAudioFocusHeld = false
 
     // Session foreground service keeps process alive during conversation (prevents MIUI/HyperOS freeze)
 
@@ -216,7 +221,7 @@ class OpenClawSession(
                         isUserDismissed = true
                         finish()
                     },
-                    onRetry = { startListening() },
+                    onRetry = { retrySession() },
                     onInterrupt = { interruptAndListen() }
                 )
             }
@@ -226,25 +231,49 @@ class OpenClawSession(
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        sessionArgs = args
+        val resumeExistingVoiceSession = currentState.value == AssistantState.LISTENING ||
+                currentState.value == AssistantState.THINKING ||
+                currentState.value == AssistantState.SPEAKING ||
+                currentState.value == AssistantState.PREPARING_SPEECH ||
+                currentState.value == AssistantState.PROCESSING
+
+        if (!resumeExistingVoiceSession) {
+            sessionArgs = args
+            ownerVoiceDiagnosticJob?.cancel()
+            ownerVoiceDiagnosticPending = true
+        }
 
         // Recreate scope if it was cancelled by a previous onHide()
         if (!scope.isActive) {
             scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
         }
 
-        // Ensure any existing SpeechRecognizerManager is cleaned up before creating a new one
-        if (this::speechManager.isInitialized) {
-            try {
-                speechManager.destroy()
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to destroy existing SpeechRecognizerManager before recreation", e)
+        // An active hidden session still owns its recognizer. Replacing it here
+        // would detach the running listening flow from its manager.
+        if (!resumeExistingVoiceSession) {
+            if (this::speechManager.isInitialized) {
+                try {
+                    speechManager.destroy()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to destroy existing SpeechRecognizerManager before recreation", e)
+                }
             }
+            speechManager = SpeechRecognizerManager(context)
         }
-        speechManager = SpeechRecognizerManager(context)
 
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_RESUME)
+
+        // VoiceInteractionSession can be re-entered after the user revokes microphone
+        // access in system settings. Do not start a microphone foreground service
+        // or a recognizer when RECORD_AUDIO is no longer granted.
+        if (!hasRecordAudioPermission()) {
+            currentState.value = AssistantState.ERROR
+            errorMessage.value = context.getString(R.string.error_speech_permissions)
+            displayText.value = context.getString(R.string.error_speech_permissions)
+            releaseSessionForegroundForError()
+            return
+        }
 
         // Start foreground service to keep process alive during conversation (screen off)
         SessionForegroundService.start(context)
@@ -253,7 +282,15 @@ class OpenClawSession(
 
         // PAUSE Hotword Service to prevent microphone conflict
         sendPauseBroadcast()
-        
+
+        // onHide() deliberately keeps active voice sessions alive. A repeated
+        // onShow() must restore the UI without replacing the recognizer, creating
+        // another chat session, or starting a duplicate recognition flow.
+        if (resumeExistingVoiceSession) {
+            Log.d(TAG, "Re-showing existing voice session; preserving active audio flow")
+            return
+        }
+
         // SESSION MANAGEMENT
         if (isOpenClawVoiceTarget()) {
             // Gateway mode: manage session on the gateway side, not in local DB
@@ -295,6 +332,7 @@ class OpenClawSession(
             currentState.value = AssistantState.ERROR
             errorMessage.value = context.getString(R.string.error_config_required)
             displayText.value = context.getString(R.string.config_required)
+            releaseSessionForegroundForError()
             return
         }
 
@@ -305,14 +343,62 @@ class OpenClawSession(
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = context.getString(R.string.error_gateway_not_connected)
                 displayText.value = context.getString(R.string.config_required)
+                releaseSessionForegroundForError()
                 return
             }
         }
 
         // Start speech recognition
-        startListening()
+        startListening(0L)
     }
     
+    /**
+     * A failed setup must not leave the foreground notification running or
+     * keep Vosk paused while the user is looking at the error/retry screen.
+     */
+    private fun hasRecordAudioPermission(): Boolean {
+        return androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun releaseSessionForegroundForError() {
+        SessionForegroundService.stop(context)
+        releaseWakeLock()
+        sendResumeBroadcast()
+    }
+
+    private fun retrySession() {
+        if (!hasRecordAudioPermission()) {
+            currentState.value = AssistantState.ERROR
+            errorMessage.value = context.getString(R.string.error_speech_permissions)
+            displayText.value = context.getString(R.string.error_speech_permissions)
+            releaseSessionForegroundForError()
+            return
+        }
+        if (!settings.isConfigured()) {
+            currentState.value = AssistantState.ERROR
+            errorMessage.value = context.getString(R.string.error_config_required)
+            displayText.value = context.getString(R.string.config_required)
+            releaseSessionForegroundForError()
+            return
+        }
+        if (isOpenClawVoiceTarget()) {
+            val nodeRuntime = (context.applicationContext as OpenClawApplication).nodeRuntime
+            if (!nodeRuntime.chatHealthOk.value) {
+                currentState.value = AssistantState.ERROR
+                errorMessage.value = context.getString(R.string.error_gateway_not_connected)
+                displayText.value = context.getString(R.string.config_required)
+                releaseSessionForegroundForError()
+                return
+            }
+        }
+        SessionForegroundService.start(context)
+        sendPauseBroadcast()
+        startListening()
+    }
+
     override fun onHide() {
         super.onHide()
 
@@ -343,6 +429,8 @@ class OpenClawSession(
     }
 
     private fun cleanupSession() {
+        // Invalidate queued recognition callbacks before tearing down the flow.
+        listeningAttemptId++
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_STOP)
 
@@ -353,6 +441,10 @@ class OpenClawSession(
         stopAuxiliarySpeech()
         abandonAudioFocus()
         SessionForegroundService.stop(context)
+        ownerVoiceDiagnosticJob?.cancel()
+        ownerVoiceDiagnosticJob = null
+        requestJob?.cancel()
+        requestJob = null
         scope.cancel()
         speechManager.destroy()
         ttsManager.stop()
@@ -363,25 +455,53 @@ class OpenClawSession(
     }
     
     override fun onDestroy() {
-        super.onDestroy()
-        lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_DESTROY)
+        // Invalidate delayed callbacks before cancelling all session work.
+        listeningAttemptId++
+        listeningJob?.cancel()
+        listeningJob = null
+        requestJob?.cancel()
+        requestJob = null
+        speakingJob?.cancel()
+        speakingJob = null
+        ownerVoiceDiagnosticJob?.cancel()
+        ownerVoiceDiagnosticJob = null
+        scope.cancel()
+
         cancelInitialFillerPhrase()
         cancelWaitPhraseTimer()
         stopThinkingSound()
         stopAuxiliarySpeech()
-        
-        // Resume Hotword (safety)
-        sendResumeBroadcast()
+        abandonAudioFocus()
+
+        if (this::speechManager.isInitialized) {
+            try {
+                speechManager.destroy()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to destroy SpeechRecognizerManager", e)
+            }
+        }
+        if (this::ttsManager.isInitialized) {
+            try {
+                ttsManager.shutdown()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to shut down TTSManager", e)
+            }
+        }
+
         try {
             context.unregisterReceiver(interruptReceiver)
         } catch (_: Exception) {
         }
 
         SessionForegroundService.stop(context)
-        ttsManager.shutdown()
-        toneGeneratorReleased.set(true)
-        toneGenerator.release()
+        // Resume Hotword (safety) after all session microphone owners are closed.
+        sendResumeBroadcast()
+        if (toneGeneratorReleased.compareAndSet(false, true)) {
+            toneGenerator.release()
+        }
         releaseWakeLock()
+        lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_DESTROY)
+        super.onDestroy()
     }
 
     private fun sendPauseBroadcast() {
@@ -396,14 +516,118 @@ class OpenClawSession(
         context.sendBroadcast(intent)
     }
 
+    private fun sendBargeInResumeBroadcast() {
+        val intent = Intent("com.openclaw.assistant.ACTION_RESUME_HOTWORD_FOR_BARGE_IN")
+        intent.setPackage(context.packageName)
+        context.sendBroadcast(intent)
+    }
+
     // Must implement ViewModelStoreOwner for Compose
     override val viewModelStore: androidx.lifecycle.ViewModelStore = androidx.lifecycle.ViewModelStore()
 
     private var listeningJob: Job? = null
+    private var requestJob: Job? = null
     private var speakingJob: Job? = null
     private var isUserDismissed = false
+    private var ownerVoiceDiagnosticPending = true
+    private var ownerVoiceDiagnosticJob: Job? = null
 
+    /**
+     * Runs one explicit owner-voice sample after wake-word activation.
+     * This is diagnostic only: it never blocks a command or grants access.
+     */
     private fun startListening(initialDelayMs: Long = 50L) {
+        val isWakeWordEntry = ownerVoiceDiagnosticPending
+        if (isWakeWordEntry) {
+            ownerVoiceDiagnosticPending = false
+            // Consume and release the recent Vosk audio even when no profile exists.
+            val wakeSamples = OwnerVoiceAudioBuffer.consumePending()
+            val encodedProfile = settings.ownerVoiceProfile
+            val enrolledProfiles = OwnerVoiceProfileCodec.decodeProfiles(encodedProfile)
+
+            if (enrolledProfiles != null && wakeSamples != null &&
+                wakeSamples.size >= OwnerVoiceEmbeddingEngine.MIN_SAMPLES
+            ) {
+                ownerVoiceDiagnosticJob?.cancel()
+                // Start command recognition without waiting for model loading or
+                // speaker-embedding inference. The diagnostic is deliberately off
+                // the command-recognition critical path.
+                startSpeechRecognition(0L, playReadyTone = false)
+                ownerVoiceDiagnosticJob = scope.launch {
+                    var candidate: FloatArray? = null
+                    try {
+                        val modelFile = withContext(Dispatchers.IO) {
+                            OwnerVoiceModelManager.ensureModel(context.filesDir)
+                        }
+                        val engine = withContext(Dispatchers.IO) {
+                            OwnerVoiceEmbeddingEngine(modelFile)
+                        }
+                        try {
+                            candidate = withContext(Dispatchers.Default) {
+                                engine.computeEmbedding(wakeSamples)
+                            }
+                            when (val decision = OwnerVoiceVerificationPolicy.evaluate(
+                                enrolledProfiles,
+                                candidate,
+                                OwnerVoiceVerificationPolicy.PROVISIONAL_THRESHOLD
+                            )) {
+                                is OwnerVoiceVerificationPolicy.Decision.Accepted ->
+                                    Log.i(TAG, "Provisional owner voice match; similarity=${decision.similarity}")
+                                is OwnerVoiceVerificationPolicy.Decision.Rejected ->
+                                    Log.i(TAG, "Provisional owner voice non-match; similarity=${decision.similarity}")
+                                else ->
+                                    Log.w(TAG, "Owner voice diagnostic returned $decision")
+                            }
+                        } finally {
+                            withContext(NonCancellable + Dispatchers.IO) { engine.close() }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Silent owner voice diagnostic failed; continuing without access control", error)
+                    } finally {
+                        // Clear every transient copy after comparison, including failure paths.
+                        candidate?.fill(0f)
+                        enrolledProfiles.forEach { it.fill(0f) }
+                        wakeSamples.fill(0)
+                    }
+                }
+                return
+            }
+
+            // These arrays are temporary decoded copies and must be wiped even when
+            // there is no usable candidate or the stored profile is malformed.
+            wakeSamples?.fill(0)
+            enrolledProfiles?.forEach { it.fill(0f) }
+            if (encodedProfile.isNotBlank() && enrolledProfiles == null) {
+                Log.w(TAG, "Saved owner voice profile is invalid; skipping diagnostic")
+            } else if (enrolledProfiles != null) {
+                Log.d(TAG, "Insufficient recent Vosk speech for owner diagnostic; skipping without delay")
+                startSpeechRecognition(0L, playReadyTone = false)
+                return
+            }
+        }
+        // The first command begins immediately after wake-word handoff. Avoid
+        // a ready beep here: it can overlap and mask the first spoken syllable.
+        startSpeechRecognition(
+            if (isWakeWordEntry) 0L else initialDelayMs,
+            playReadyTone = !isWakeWordEntry
+        )
+    }
+
+    private fun startSpeechRecognition(
+        initialDelayMs: Long = 50L,
+        playReadyTone: Boolean = true
+    ) {
+        if (!hasRecordAudioPermission()) {
+            Log.w(TAG, "Microphone permission was revoked before speech recognition started")
+            listeningAttemptId++
+            currentState.value = AssistantState.ERROR
+            errorMessage.value = context.getString(R.string.error_speech_permissions)
+            displayText.value = context.getString(R.string.error_speech_permissions)
+            releaseSessionForegroundForError()
+            return
+        }
         Log.d(TAG, "startListening() called, currentState=${currentState.value}, listeningJob=${listeningJob}, speakingJob=${speakingJob}")
         listeningJob?.cancel()
         acquireWakeLock()
@@ -416,11 +640,16 @@ class OpenClawSession(
         errorMessage.value = null
         audioLevel.value = 0f
 
-        // Fallback: if SpeechResult.Ready doesn't arrive within 2s, force LISTENING
-        // so users don't see "Processing" indefinitely while the recognizer warms up
+        // Tie the Ready fallback to this exact recognition attempt. A stale
+        // timer must not overwrite the state of a later retry/session.
+        val attemptId = ++listeningAttemptId
         scope.launch {
             delay(2000L)
-            if (currentState.value == AssistantState.PROCESSING) {
+            if (
+                listeningAttemptId == attemptId &&
+                listeningJob?.isActive == true &&
+                currentState.value == AssistantState.PROCESSING
+            ) {
                 Log.w(TAG, "SpeechResult.Ready timeout — forcing LISTENING state")
                 currentState.value = AssistantState.LISTENING
             }
@@ -429,32 +658,28 @@ class OpenClawSession(
         listeningJob = scope.launch {
             val startTime = System.currentTimeMillis()
             var hasActuallySpoken = false
+            var recognizerRecoveryAttempts = 0
             
             // Wait for resources to be released before reopening the mic
             delay(initialDelayMs)
 
             while (isActive && !hasActuallySpoken) {
-                // Request audio focus
-                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    audioFocusRequest = android.media.AudioFocusRequest.Builder(
-                        android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
-                    ).build()
-                    audioManager.requestAudioFocus(audioFocusRequest!!)
-                } else {
-                    @Suppress("DEPRECATION")
-                    audioManager.requestAudioFocus(null,
-                        android.media.AudioManager.STREAM_MUSIC,
-                        android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                }
+                // Request focus for spoken assistant input. Focus controls audio
+                // coexistence, not microphone permission, so a denied request is
+                // logged but does not silently prevent command recognition.
+                requestRecognitionAudioFocus()
 
-                val listenResult = withTimeoutOrNull(30_000L) {
-                    speechManager.startListening(settings.speechLanguage.ifEmpty { null }, settings.speechSilenceTimeout).collectLatest { result ->
+                val listenResult = try {
+                    withTimeoutOrNull(30_000L) {
+                        speechManager.startListening(settings.speechLanguage.ifEmpty { null }, settings.speechSilenceTimeout).collectLatest { result ->
+                        // Ignore queued callbacks from a recognizer attempt that has
+                        // already been superseded by retry, interruption, or a new session.
+                        if (listeningAttemptId != attemptId) return@collectLatest
                         when (result) {
                             is SpeechResult.Ready -> {
                                 Log.d(TAG, "SpeechResult.Ready received, transitioning to LISTENING")
                                 currentState.value = AssistantState.LISTENING
-                                playTone(android.media.ToneGenerator.TONE_PROP_BEEP)
+                                if (playReadyTone) playTone(android.media.ToneGenerator.TONE_PROP_BEEP)
                             }
                             is SpeechResult.Processing -> {
                                 // No sound here - thinking ACK sound will play when AI starts processing
@@ -476,11 +701,21 @@ class OpenClawSession(
                             }
                             is SpeechResult.Result -> {
                                 Log.d(TAG, "SpeechResult.Result received: text='${result.text}'")
+                                recognizerRecoveryAttempts = 0
                                 hasActuallySpoken = true
                                 userQuery.value = result.text
                                 sendToOpenClaw(result.text)
                             }
                             is SpeechResult.Error -> {
+                                if (result.code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                                    Log.w(TAG, "Android speech recognizer reports missing microphone permission")
+                                    currentState.value = AssistantState.ERROR
+                                    errorMessage.value = context.getString(R.string.error_speech_permissions)
+                                    displayText.value = context.getString(R.string.error_speech_permissions)
+                                    hasActuallySpoken = true
+                                    releaseSessionForegroundForError()
+                                    return@collectLatest
+                                }
                                 val elapsed = System.currentTimeMillis() - startTime
                                 val isTimeout = result.code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                                               result.code == SpeechRecognizer.ERROR_NO_MATCH
@@ -489,10 +724,21 @@ class OpenClawSession(
                                     Log.d(TAG, "Speech timeout within 10s window ($elapsed ms), retrying...")
                                 } else if (
                                     result.code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
-                                    result.code == SpeechRecognizer.ERROR_CLIENT
+                                    result.code == SpeechRecognizer.ERROR_CLIENT ||
+                                    result.code == SpeechRecognizer.ERROR_AUDIO
                                 ) {
-                                    speechManager.destroy()
-                                    delay(500)
+                                    recognizerRecoveryAttempts++
+                                    if (SpeechRecognizerRecoveryPolicy.shouldRetry(recognizerRecoveryAttempts)) {
+                                        Log.w(TAG, "SpeechRecognizer recovery attempt $recognizerRecoveryAttempts after error code ${result.code}")
+                                        speechManager.destroy()
+                                        delay(500)
+                                    } else {
+                                        Log.e(TAG, "SpeechRecognizer recovery limit reached")
+                                        currentState.value = AssistantState.ERROR
+                                        errorMessage.value = result.message
+                                        hasActuallySpoken = true
+                                        releaseSessionForegroundForError()
+                                    }
                                 } else if (isTimeout) {
                                     // Timeout - close session without error screen
                                     // But only if AI is not currently thinking or speaking
@@ -509,11 +755,17 @@ class OpenClawSession(
                                     currentState.value = AssistantState.ERROR
                                     errorMessage.value = result.message
                                     hasActuallySpoken = true
+                                    releaseSessionForegroundForError()
                                 }
                             }
                             else -> {}
                         }
                     }
+                    }
+                } finally {
+                    // Focus belongs to this recognizer attempt only. Release it
+                    // on results, terminal errors, timeouts, and cancellation.
+                    abandonAudioFocus()
                 }
 
                 if (listenResult == null && !hasActuallySpoken) {
@@ -567,71 +819,97 @@ class OpenClawSession(
             scheduleInitialFillerPhrase()
         }
 
-        scope.launch {
-            val agentId = settings.defaultAgentId.takeIf { it.isNotBlank() && it != "main" }
-            val voiceBackendId = resolveVoiceSessionBackendId()
-            if (!isOpenClawVoiceTarget() && voiceBackendId == null) {
-                cancelInitialFillerPhrase()
-                cancelWaitPhraseTimer()
-                stopThinkingSound()
-                currentState.value = AssistantState.ERROR
-                errorMessage.value = context.getString(R.string.av_settings_no_hermes)
-                return@launch
-            }
-            val primaryReply = try {
-                if (voiceBackendId != null) {
-                    com.openclaw.assistant.backend.PrimaryBackendDispatcher.send(
-                        context = context,
-                        userText = message,
-                        backendId = voiceBackendId,
-                        sessionId = settings.sessionId,
-                        agentId = agentId,
-                    )
-                } else {
-                    null
-                }
-            } catch (e: Throwable) {
-                cancelInitialFillerPhrase()
-                cancelWaitPhraseTimer()
-                stopThinkingSound()
-                currentState.value = AssistantState.ERROR
-                errorMessage.value = e.message ?: context.getString(R.string.error_network)
-                return@launch
-            }
-            if (primaryReply != null) {
-                val text = primaryReply.text
-                if (text.isNotBlank()) {
-                    displayText.value = text
-                    handleResponseReceived(text)
-                } else {
+        requestJob?.cancel()
+        requestJob = scope.launch {
+            try {
+                val agentId = settings.defaultAgentId.takeIf { it.isNotBlank() && it != "main" }
+                val voiceBackendId = resolveVoiceSessionBackendId()
+                if (!isOpenClawVoiceTarget() && voiceBackendId == null) {
                     cancelInitialFillerPhrase()
+                    cancelWaitPhraseTimer()
                     stopThinkingSound()
                     currentState.value = AssistantState.ERROR
-                    errorMessage.value = context.getString(R.string.error_no_response)
+                    errorMessage.value = context.getString(R.string.av_settings_no_hermes)
+                    stopAuxiliarySpeech()
+                    releaseSessionForegroundForError()
+                    return@launch
                 }
-                return@launch
-            }
-
-            if (!isOpenClawVoiceTarget()) {
-                cancelInitialFillerPhrase()
-                cancelWaitPhraseTimer()
-                stopThinkingSound()
-                currentState.value = AssistantState.ERROR
-                errorMessage.value = context.getString(R.string.av_settings_no_hermes)
-                return@launch
-            }
-
-            // Save user message to local DB only for HTTP mode
-            if (!isOpenClawVoiceTarget()) {
-                currentSessionId?.let { sessionId ->
-                    chatRepository.addMessage(sessionId, message, isUser = true)
+                val primaryReply = try {
+                    if (voiceBackendId != null) {
+                        com.openclaw.assistant.backend.PrimaryBackendDispatcher.send(
+                            context = context,
+                            userText = message,
+                            backendId = voiceBackendId,
+                            sessionId = settings.sessionId,
+                            agentId = agentId,
+                        )
+                    } else {
+                        null
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    cancelInitialFillerPhrase()
+                    cancelWaitPhraseTimer()
+                    stopThinkingSound()
+                    currentState.value = AssistantState.ERROR
+                    errorMessage.value = e.message ?: context.getString(R.string.error_network)
+                    stopAuxiliarySpeech()
+                    releaseSessionForegroundForError()
+                    return@launch
                 }
-            }
+                if (primaryReply != null) {
+                    val text = primaryReply.text
+                    if (text.isNotBlank()) {
+                        displayText.value = text
+                        handleResponseReceived(text)
+                    } else {
+                        cancelInitialFillerPhrase()
+                        stopThinkingSound()
+                        currentState.value = AssistantState.ERROR
+                        errorMessage.value = context.getString(R.string.error_no_response)
+                        stopAuxiliarySpeech()
+                        releaseSessionForegroundForError()
+                    }
+                    return@launch
+                }
 
-            if (isOpenClawVoiceTarget()) {
-                sendViaGateway(message)
-            } else {
-                sendViaHttp(message)
+                if (!isOpenClawVoiceTarget()) {
+                    cancelInitialFillerPhrase()
+                    cancelWaitPhraseTimer()
+                    stopThinkingSound()
+                    currentState.value = AssistantState.ERROR
+                    errorMessage.value = context.getString(R.string.av_settings_no_hermes)
+                    stopAuxiliarySpeech()
+                    releaseSessionForegroundForError()
+                    return@launch
+                }
+
+                // Save user message to local DB only for HTTP mode
+                if (!isOpenClawVoiceTarget()) {
+                    currentSessionId?.let { sessionId ->
+                        chatRepository.addMessage(sessionId, message, isUser = true)
+                    }
+                }
+
+                if (isOpenClawVoiceTarget()) {
+                    sendViaGateway(message)
+                } else {
+                    sendViaHttp(message)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (requestJob === coroutineContext[Job]) {
+                    Log.e(TAG, "Voice backend request failed unexpectedly", error)
+                    cancelInitialFillerPhrase()
+                    cancelWaitPhraseTimer()
+                    stopThinkingSound()
+                    currentState.value = AssistantState.ERROR
+                    errorMessage.value = error.message ?: context.getString(R.string.error_network)
+                    stopAuxiliarySpeech()
+                    releaseSessionForegroundForError()
+                }
             }
         }
     }
@@ -755,30 +1033,32 @@ class OpenClawSession(
             stopThinkingSound()
             currentState.value = AssistantState.ERROR
             errorMessage.value = context.getString(R.string.error_gateway_not_connected)
+            stopAuxiliarySpeech()
+            releaseSessionForegroundForError()
             return
         }
 
         try {
-            val assistantCountBefore = nodeRuntime.chatMessages.value.count { it.role == "assistant" }
+            startWaitPhraseTimer() // Start the filler phrase timer.
 
-            startWaitPhraseTimer() // 待ちフレーズのタイマー開始
-
-            nodeRuntime.sendChat(
+            val requestId = nodeRuntime.sendChat(
                 message = message,
                 thinking = "low",
                 attachments = emptyList(),
                 modelName = resolveOpenClawGatewayModel(),
-            )
+            ) ?: throw IllegalStateException("Gateway did not accept the voice request")
 
-            // Wait for a new complete assistant response (timeout 60s).
-            // chatMessages only adds a message when the full response is committed,
-            // so watching it avoids both the pendingRunCount==0 early-fire issue
-            // and streaming partial-text races.
-            val responseText = withTimeoutOrNull(60_000L) {
-                nodeRuntime.chatMessages
-                    .first { messages -> messages.count { it.role == "assistant" } > assistantCountBefore }
-                    .lastOrNull { it.role == "assistant" }
-                    ?.content?.firstOrNull { it.type == "text" }?.text
+            // Wait for this exact request, not for a global assistant-message count.
+            val completion = withTimeoutOrNull(60_000L) {
+                nodeRuntime.chatRunCompletions.first { it.requestId == requestId }
+            } ?: throw IllegalStateException("Timed out waiting for Gateway response")
+
+            if (completion.error != null) {
+                throw IllegalStateException(completion.error)
+            }
+            val responseText = completion.responseText
+            if (responseText.isNullOrBlank()) {
+                throw IllegalStateException("Gateway did not return response text for this voice request")
             }
 
             cancelWaitPhraseTimer()
@@ -791,7 +1071,15 @@ class OpenClawSession(
                 stopThinkingSound()
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = context.getString(R.string.error_no_response)
+                stopAuxiliarySpeech()
+                releaseSessionForegroundForError()
             }
+        } catch (cancelled: CancellationException) {
+            // chat.send is dispatched by ChatController in its own scope, so
+            // cancelling this waiter alone would leave the remote run alive.
+            // Abort pending Gateway runs before propagating session cancellation.
+            nodeRuntime.abortChat()
+            throw cancelled
         } catch (e: Exception) {
             Log.e(TAG, "Gateway error", e)
             cancelInitialFillerPhrase()
@@ -799,6 +1087,8 @@ class OpenClawSession(
             stopThinkingSound()
             currentState.value = AssistantState.ERROR
             errorMessage.value = e.message ?: context.getString(R.string.error_network)
+            stopAuxiliarySpeech()
+            releaseSessionForegroundForError()
         }
     }
 
@@ -816,10 +1106,14 @@ class OpenClawSession(
                 sessionId = settings.sessionId,
                 agentId = agentId,
             )
-        } catch (e: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
             cancelWaitPhraseTimer(); cancelInitialFillerPhrase(); stopThinkingSound()
             currentState.value = AssistantState.ERROR
             errorMessage.value = e.message ?: context.getString(R.string.error_network)
+            stopAuxiliarySpeech()
+            releaseSessionForegroundForError()
             return
         }
         if (primaryReply != null) {
@@ -832,6 +1126,8 @@ class OpenClawSession(
                 cancelInitialFillerPhrase(); stopThinkingSound()
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = context.getString(R.string.error_no_response)
+                stopAuxiliarySpeech()
+                releaseSessionForegroundForError()
             }
             return
         }
@@ -858,11 +1154,15 @@ class OpenClawSession(
                     stopThinkingSound()
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = response.error
+                    stopAuxiliarySpeech()
+                    releaseSessionForegroundForError()
                 } else {
                     cancelInitialFillerPhrase()
                     stopThinkingSound()
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = context.getString(R.string.error_no_response)
+                    stopAuxiliarySpeech()
+                    releaseSessionForegroundForError()
                 }
             },
             onFailure = { error ->
@@ -871,6 +1171,8 @@ class OpenClawSession(
                 stopThinkingSound()
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = error.message ?: context.getString(R.string.error_network)
+                stopAuxiliarySpeech()
+                releaseSessionForegroundForError()
             }
         )
     }
@@ -896,9 +1198,12 @@ class OpenClawSession(
             startListening()
         } else {
             stopThinkingSound()
-            // TTS disabled & continuous conversation OFF: Return to IDLE
+            // TTS disabled & continuous conversation OFF: release the session
+            // exactly as the normal non-continuous TTS completion path does.
             currentState.value = AssistantState.IDLE
             SessionForegroundService.stop(context)
+            releaseWakeLock()
+            sendResumeBroadcast()
         }
     }
 
@@ -908,6 +1213,8 @@ class OpenClawSession(
         stopThinkingSound()
         stopAuxiliarySpeech()
         listeningJob?.cancel()
+        requestJob?.cancel()
+        requestJob = null
         sendPauseBroadcast()
         ignoreNextTtsStop = true
         ttsManager.stop()
@@ -936,6 +1243,9 @@ class OpenClawSession(
                 val maxLen = minOf(TTSUtils.getMaxInputLength(null), 1000)
                 val chunks = TTSUtils.splitTextForTTS(cleanText, maxLen)
                 var success = chunks.isNotEmpty()
+                // Keep one continuous Vosk barge-in window across all TTS chunks.
+                // Reopening it for every chunk repeatedly stops and restarts AudioRecord.
+                var bargeInWindowOpened = false
                 for (chunk in chunks) {
                     var chunkSuccess = false
                     ttsManager.speakWithProgress(chunk).collect { state ->
@@ -949,8 +1259,9 @@ class OpenClawSession(
                                 stopThinkingSound()
                                 currentState.value = AssistantState.SPEAKING
                                 // Barge-inが有効な場合、読み上げ開始時にHotwordServiceを再開する
-                                if (settings.ttsBargeInEnabled) {
-                                    sendResumeBroadcast()
+                                if (settings.ttsBargeInEnabled && !bargeInWindowOpened) {
+                                    bargeInWindowOpened = true
+                                    sendBargeInResumeBroadcast()
                                 }
                             }
                             is TTSState.Done -> {
@@ -999,10 +1310,17 @@ class OpenClawSession(
                         currentState.value = AssistantState.IDLE
                         releaseWakeLock()
                         SessionForegroundService.stop(context)
+                        // The session no longer owns the microphone. Resume wake-word
+                        // capture now instead of waiting for the five-minute watchdog.
+                        // The TTS progress flow has completed and run its awaitClose cleanup.
+                        sendResumeBroadcast()
                     }
                 } else {
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = context.getString(R.string.error_speech_general)
+                    // TTS failed and the session will not continue listening.
+                    // Release its foreground lifetime and let hotword recovery resume.
+                    releaseSessionForegroundForError()
                 }
             } catch (e: CancellationException) {
                 if (!ignoreNextTtsStop) {
@@ -1014,9 +1332,11 @@ class OpenClawSession(
                 }
                 Log.e(TAG, "TTS speak error", e)
                 abandonAudioFocus()
-                releaseWakeLock()
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = context.getString(R.string.error_speech_general)
+                // Match the explicit TTS error path: do not leave hotword paused
+                // until the five-minute watchdog notices the missing session service.
+                releaseSessionForegroundForError()
             }
         }
     }
@@ -1032,30 +1352,91 @@ class OpenClawSession(
 
 
 
+    private fun requestRecognitionAudioFocus() {
+        // A retry can reach this point after a previous attempt ended without
+        // completing its normal focus cleanup.
+        abandonAudioFocus()
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val attributes = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val request = android.media.AudioFocusRequest.Builder(
+                android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+            )
+                .setAudioAttributes(attributes)
+                .setAcceptsDelayedFocusGain(false)
+                .build()
+            val requestResult = audioManager.requestAudioFocus(request)
+            if (requestResult == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                audioFocusRequest = request
+            }
+            requestResult
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(
+                null,
+                android.media.AudioManager.STREAM_MUSIC,
+                android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+            ).also {
+                legacyAudioFocusHeld = it == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        }
+
+        if (result != android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            Log.w(TAG, "Audio focus was not granted (result=$result); continuing microphone recognition")
+        } else {
+            Log.d(TAG, "Transient exclusive audio focus acquired for speech recognition")
+        }
+    }
+
     private fun abandonAudioFocus() {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-        } else {
+            audioFocusRequest = null
+        } else if (legacyAudioFocusHeld) {
             @Suppress("DEPRECATION")
             audioManager.abandonAudioFocus(null)
+            legacyAudioFocusHeld = false
         }
-        audioFocusRequest = null
     }
 
     private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            "OpenClawAssistant::SessionWakeLock"
-        ).apply {
-            acquire(10 * 60 * 1000L) // 10 min max to prevent leak
+        if (wakeLock?.isHeld != true) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "OpenClawAssistant::SessionWakeLock"
+            ).apply {
+                setReferenceCounted(false)
+                acquire(10 * 60 * 1000L) // Timed safety limit; renewed while the session is active.
+            }
+            Log.d(TAG, "WakeLock acquired")
         }
-        Log.d(TAG, "WakeLock acquired")
+        if (wakeLockRenewalJob?.isActive != true) {
+            wakeLockRenewalJob = scope.launch {
+                while (isActive) {
+                    delay(8 * 60 * 1000L)
+                    val lock = wakeLock ?: break
+                    try {
+                        // Reacquire to reset the timeout; acquire() alone does not extend a held lock.
+                        if (lock.isHeld) lock.release()
+                        lock.acquire(10 * 60 * 1000L)
+                        Log.d(TAG, "Session WakeLock renewed")
+                    } catch (e: RuntimeException) {
+                        Log.w(TAG, "Session WakeLock renewal failed", e)
+                        break
+                    }
+                }
+            }
+        }
     }
 
     private fun releaseWakeLock() {
+        wakeLockRenewalJob?.cancel()
+        wakeLockRenewalJob = null
         wakeLock?.let {
             if (it.isHeld) {
                 it.release()

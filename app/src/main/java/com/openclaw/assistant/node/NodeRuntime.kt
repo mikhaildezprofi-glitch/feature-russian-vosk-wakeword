@@ -323,7 +323,14 @@ class NodeRuntime(context: Context) {
         _serverName.value = name
         _remoteAddress.value = remote
         _serverVersion.value = version
+        val previousMainSessionKey = _mainSessionKey.value
         applyMainSessionKey(mainSessionKey)
+        // A reconnect with the same canonical key still needs a fresh history
+        // bootstrap. The disconnect path clears transient chat state, and the
+        // Gateway event stream does not replay the chat history automatically.
+        if (_mainSessionKey.value == previousMainSessionKey) {
+          chat.refresh()
+        }
         updateStatus()
         scope.launch { refreshBrandingFromGateway() }
         scope.launch { gatewayEventHandler.refreshWakeWordsFromGateway() }
@@ -1104,9 +1111,11 @@ class NodeRuntime(context: Context) {
     chat.abort()
   }
 
-  fun sendChat(message: String, thinking: String, attachments: List<OutgoingAttachment>, modelName: String? = null) {
-    chat.sendMessage(message = message, thinkingLevel = thinking, attachments = attachments, modelName = modelName)
+  fun sendChat(message: String, thinking: String, attachments: List<OutgoingAttachment>, modelName: String? = null): String? {
+    return chat.sendMessage(message = message, thinkingLevel = thinking, attachments = attachments, modelName = modelName)
   }
+
+  val chatRunCompletions = chat.runCompletions
 
   private fun handleGatewayEvent(event: String, payloadJson: String?) {
     if (event == "voicewake.changed") {

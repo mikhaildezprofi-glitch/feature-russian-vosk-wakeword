@@ -199,6 +199,9 @@ dependencies {
 
     // Vosk
     implementation("com.alphacephei:vosk-android:0.3.75")
+
+    // Local speaker embeddings for owner voice verification (Android AAR + JNI).
+    implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:38016c6")
     
     // VOICEVOX (full flavor only)
     // libvoicevox_onnxruntime.so (VoiceVox custom ORT v1.17.3) is bundled in

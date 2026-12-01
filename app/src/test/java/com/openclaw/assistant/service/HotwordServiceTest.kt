@@ -1,6 +1,8 @@
 package com.openclaw.assistant.service
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -73,4 +75,19 @@ class HotwordServiceTest {
 
         assertTrue("Should copy when target dir is empty", result)
     }
+    @Test
+    fun audioRetryPolicy_usesIncreasingBoundedDelays() {
+        assertEquals(2_000L, AudioRetryPolicy.delayForAttempt(1))
+        assertEquals(4_000L, AudioRetryPolicy.delayForAttempt(2))
+        assertEquals(6_000L, AudioRetryPolicy.delayForAttempt(3))
+        assertEquals(8_000L, AudioRetryPolicy.delayForAttempt(4))
+        assertEquals(10_000L, AudioRetryPolicy.delayForAttempt(5))
+    }
+
+    @Test
+    fun audioRetryPolicy_stopsAfterMaximumAttempts() {
+        assertNull(AudioRetryPolicy.delayForAttempt(0))
+        assertNull(AudioRetryPolicy.delayForAttempt(6))
+    }
+
 }

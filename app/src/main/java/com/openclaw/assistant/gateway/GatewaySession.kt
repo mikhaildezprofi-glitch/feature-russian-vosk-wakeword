@@ -13,6 +13,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -174,7 +175,6 @@ class GatewaySession(
 
   private val json = Json { ignoreUnknownKeys = true }
   private val writeLock = Mutex()
-  private val pending = ConcurrentHashMap<String, CompletableDeferred<RpcResponse>>()
 
   @Volatile private var canvasHostUrl: String? = null
   @Volatile private var mainSessionKey: String? = null
@@ -189,6 +189,7 @@ class GatewaySession(
   )
 
   @Volatile private var desired: DesiredConnection? = null
+  private val lifecycleLock = Any()
   private var job: Job? = null
   @Volatile private var currentConnection: Connection? = null
 
@@ -200,21 +201,37 @@ class GatewaySession(
     options: GatewayConnectOptions,
     tls: GatewayTlsParams? = null,
   ) {
-    desired = DesiredConnection(endpoint, token, password, bootstrapToken, options, tls)
-    if (job == null) {
-      job = scope.launch(Dispatchers.IO) { runLoop() }
+    synchronized(lifecycleLock) {
+      desired = DesiredConnection(endpoint, token, password, bootstrapToken, options, tls)
+      if (job?.isActive != true) {
+        job = scope.launch(Dispatchers.IO) { runLoop() }
+      }
     }
   }
 
   fun disconnect() {
-    desired = null
-    currentConnection?.closeQuietly()
+    val jobToStop: Job?
+    synchronized(lifecycleLock) {
+      desired = null
+      jobToStop = job
+      currentConnection?.closeQuietly()
+    }
     scope.launch(Dispatchers.IO) {
-      job?.cancelAndJoin()
-      job = null
+      jobToStop?.cancelAndJoin()
       canvasHostUrl = null
       mainSessionKey = null
-      onDisconnected("Offline")
+      synchronized(lifecycleLock) {
+        // connect() may have supplied a new target while the old loop was
+        // being cancelled. Preserve it and start a replacement loop.
+        if (job === jobToStop) {
+          job = null
+          if (desired != null) {
+            job = scope.launch(Dispatchers.IO) { runLoop() }
+          } else {
+            onDisconnected("Offline")
+          }
+        }
+      }
     }
   }
 
@@ -298,6 +315,9 @@ class GatewaySession(
     private val client: OkHttpClient = buildClient()
     private var socket: WebSocket? = null
     private val loggerTag = "OpenClawGateway"
+    // RPC waiters belong to this socket only. A late close from an older
+    // connection must not cancel requests sent on a replacement connection.
+    private val pending = ConcurrentHashMap<String, CompletableDeferred<RpcResponse>>()
 
     val remoteAddress: String =
       if (endpoint.host.contains(":")) {
@@ -338,12 +358,16 @@ class GatewaySession(
           put("method", JsonPrimitive(method))
           if (params != null) put("params", params)
         }
-      sendJson(frame)
       return try {
+        sendJson(frame)
         withTimeout(timeoutMs) { deferred.await() }
       } catch (err: TimeoutCancellationException) {
-        pending.remove(id)
+        // Do not turn cancellation from a caller's timeout into an RPC error.
+        if (!currentCoroutineContext().isActive) throw err
         throw IllegalStateException("request timeout")
+      } finally {
+        // Covers success, timeout, caller cancellation, and send failures.
+        pending.remove(id, deferred)
       }
     }
 
@@ -393,28 +417,41 @@ class GatewaySession(
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
-        scope.launch { handleMessage(text) }
+        if (isClosed.get() || socket !== webSocket || currentConnection !== this@Connection) return
+        scope.launch {
+          // A frame may already be queued when the socket is replaced. Do not
+          // let events from that retired connection mutate the active chat.
+          if (!isClosed.get() && socket === webSocket && currentConnection === this@Connection) {
+            handleMessage(text)
+          }
+        }
       }
 
       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        if (webSocket !== socket) return
         if (!connectDeferred.isCompleted) {
           connectDeferred.completeExceptionally(t)
         }
         if (isClosed.compareAndSet(false, true)) {
           failPending()
           closedDeferred.complete(Unit)
-          onDisconnected("Gateway error: ${t.message ?: t::class.java.simpleName}")
+          if (currentConnection === this@Connection) {
+            onDisconnected("Gateway error: ${t.message ?: t::class.java.simpleName}")
+          }
         }
       }
 
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        if (webSocket !== socket) return
         if (!connectDeferred.isCompleted) {
           connectDeferred.completeExceptionally(IllegalStateException("Gateway closed: $reason"))
         }
         if (isClosed.compareAndSet(false, true)) {
           failPending()
           closedDeferred.complete(Unit)
-          onDisconnected("Gateway closed: $reason")
+          if (currentConnection === this@Connection) {
+            onDisconnected("Gateway closed: $reason")
+          }
         }
       }
     }

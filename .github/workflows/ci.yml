@@ -3,6 +3,8 @@ name: Build & Check PR
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [feature/russian-vosk-wakeword]
 
 permissions:
   contents: read
@@ -96,7 +98,10 @@ jobs:
   # ── Build APKs ────────────────────────────────────────────────────────────
   # Builds Standard and Full debug APKs. Using --parallel lets Gradle compile
   # the two flavors concurrently within the same job.
+  # APK generation is intentionally deferred until the final device-validation stage.
+  # Keep the job definition for reference, but do not build APKs on this feature PR.
   build:
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

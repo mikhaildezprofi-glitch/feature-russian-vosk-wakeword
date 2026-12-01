@@ -33,6 +33,18 @@ class HermesApiServerClientTest {
         assertTrue(body.contains("\"stream\":false"))
     }
 
+    @Test fun `chat body adds Russian default language system instruction`() {
+        val body = client().buildChatRequestBody(listOf(AgentMessage.user("hi")), stream = false)
+        assertTrue(body.contains("Default response language: Russian"))
+        assertTrue(body.contains("\"role\":\"system\""))
+    }
+
+    @Test fun `runs body sends Russian default language as instructions`() {
+        val body = client(useRunsApi = true).buildRunsRequestBody(listOf(AgentMessage.user("hi")))
+        assertTrue(body.contains("\"instructions\":"))
+        assertTrue(body.contains("Default response language: Russian"))
+    }
+
     @Test fun `runs body includes Hermes input and message history`() {
         val body = client(useRunsApi = true).buildRunsRequestBody(
             listOf(
