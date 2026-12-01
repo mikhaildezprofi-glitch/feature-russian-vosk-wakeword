@@ -60,6 +60,9 @@ class SessionForegroundService : Service() {
     private val wakeLockRenewal = object : Runnable {
         override fun run() {
             if (stopping) return
+            // Timed WakeLocks do not extend when acquire() is called while held.
+            // Release and reacquire before the five-minute timeout instead.
+            releaseWakeLock()
             acquireWakeLock()
             wakeLockHandler.postDelayed(this, 4 * 60 * 1000L)
         }
