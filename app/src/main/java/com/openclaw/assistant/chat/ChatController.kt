@@ -81,14 +81,10 @@ class ChatController(
 
   fun onDisconnected(message: String) {
     _healthOk.value = false
-    val disconnectedRuns = synchronized(pendingRuns) { pendingRuns.toList() }
-    disconnectedRuns.forEach { gatewayRunId ->
-      val requestId = requestIdByGatewayRunId.remove(gatewayRunId) ?: gatewayRunId
-      _runCompletions.tryEmit(ChatRunCompletion(requestId, message.ifBlank { "Gateway disconnected" }))
-    }
+    // Complete each pending request once, retaining the actual disconnect reason.
+    failPendingRuns(message.ifBlank { "Gateway disconnected" })
     // Not an error; keep connection status in the UI pill.
     _errorText.value = null
-    failPendingRuns("Chat session reloaded")
     pendingToolCallsById.clear()
     publishPendingToolCalls()
     _streamingAssistantText.value = null
