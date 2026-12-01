@@ -1020,6 +1020,8 @@ class OpenClawSession(
         try {
             startWaitPhraseTimer() // Start the filler phrase timer.
 
+            val previousAssistantMessageId = nodeRuntime.chatMessages.value
+                .lastOrNull { it.role == "assistant" }?.id
             val requestId = nodeRuntime.sendChat(
                 message = message,
                 thinking = "low",
@@ -1034,6 +1036,11 @@ class OpenClawSession(
 
             if (completion.error != null) {
                 throw IllegalStateException(completion.error)
+            }
+            if (completion.responseMessageId == null ||
+                completion.responseMessageId == previousAssistantMessageId
+            ) {
+                throw IllegalStateException("Gateway did not return a new assistant message for this voice request")
             }
             val responseText = completion.responseText
 
