@@ -5,6 +5,7 @@ on:
     branches: [main]
   push:
     branches: [feature/russian-vosk-wakeword]
+  workflow_dispatch:
 
 permissions:
   contents: read
