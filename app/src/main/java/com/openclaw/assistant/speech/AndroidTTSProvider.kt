@@ -25,7 +25,8 @@ private val COMMA_ENDERS = listOf("。", "，", ", ")
 class AndroidTTSProvider(private val context: Context) : TTSProvider {
     
     private var tts: TextToSpeech? = null
-    private var isInitialized = false
+    @Volatile private var isInitialized = false
+    @Volatile private var isShutdown = false
     @Volatile private var activeUtteranceId: String? = null
     private var activeUtteranceCancel: (() -> Unit)? = null
     private val utteranceLock = Any()
@@ -44,7 +45,7 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
                 if (status == TextToSpeech.SUCCESS) {
                     Log.d(TAG, "Initialized with preferred engine")
                     onInitSuccess()
-                } else {
+                } else if (!isShutdown) {
                     Log.w(TAG, "Preferred engine failed, falling back to default")
                     tryDefaultEngine()
                 }
@@ -55,19 +56,27 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     }
     
     private fun tryDefaultEngine() {
+        if (isShutdown) return
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 Log.d(TAG, "Initialized with default engine")
                 onInitSuccess()
-            } else {
+            } else if (!isShutdown) {
                 Log.e(TAG, "Failed to initialize TTS")
             }
         }
     }
-    
+
     private fun onInitSuccess() {
-        isInitialized = true
-        setupVoice()
+        synchronized(utteranceLock) {
+            if (isShutdown) {
+                tts?.shutdown()
+                tts = null
+                return
+            }
+            isInitialized = true
+            setupVoice()
+        }
     }
     
     private fun setupVoice() {
@@ -155,6 +164,7 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     
     override fun shutdown() {
         synchronized(utteranceLock) {
+            isShutdown = true
             activeUtteranceId = null
             activeUtteranceCancel?.invoke()
             activeUtteranceCancel = null
