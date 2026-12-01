@@ -812,7 +812,8 @@ class OpenClawSession(
 
         requestJob?.cancel()
         requestJob = scope.launch {
-            val agentId = settings.defaultAgentId.takeIf { it.isNotBlank() && it != "main" }
+            try {
+                val agentId = settings.defaultAgentId.takeIf { it.isNotBlank() && it != "main" }
             val voiceBackendId = resolveVoiceSessionBackendId()
             if (!isOpenClawVoiceTarget() && voiceBackendId == null) {
                 cancelInitialFillerPhrase()
@@ -874,10 +875,22 @@ class OpenClawSession(
                 }
             }
 
-            if (isOpenClawVoiceTarget()) {
-                sendViaGateway(message)
-            } else {
-                sendViaHttp(message)
+                if (isOpenClawVoiceTarget()) {
+                    sendViaGateway(message)
+                } else {
+                    sendViaHttp(message)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (requestJob === coroutineContext[Job]) {
+                    Log.e(TAG, "Voice backend request failed unexpectedly", error)
+                    cancelInitialFillerPhrase()
+                    cancelWaitPhraseTimer()
+                    stopThinkingSound()
+                    currentState.value = AssistantState.ERROR
+                    errorMessage.value = error.message ?: context.getString(R.string.error_network)
+                }
             }
         }
     }
