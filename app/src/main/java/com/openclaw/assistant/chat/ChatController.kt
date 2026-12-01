@@ -346,7 +346,7 @@ class ChatController(
 
   private suspend fun bootstrap(forceHealth: Boolean, clearMessages: Boolean = false) {
     _errorText.value = null
-    clearPendingRuns()
+    failPendingRuns("Chat session reloaded")
     pendingToolCallsById.clear()
     publishPendingToolCalls()
     _streamingAssistantText.value = null
