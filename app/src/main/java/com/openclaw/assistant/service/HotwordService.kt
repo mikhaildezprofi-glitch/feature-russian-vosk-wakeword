@@ -848,11 +848,35 @@ class HotwordService : Service(), VoskRecognitionListener {
     private fun startWatchdog() {
         watchdogJob?.cancel()
         watchdogJob = scope.launch {
-            delay(SESSION_TIMEOUT_MS)
-            Log.w(TAG, "Watchdog timeout! Auto-resuming hotword detection.")
-            isSessionActive = false
-            isListeningForCommand = false
-            resumeHotwordDetection()
+            while (isActive) {
+                delay(SESSION_TIMEOUT_MS)
+
+                // A live foreground session may legitimately exceed five minutes.
+                // Do not reopen Vosk while SpeechRecognizer/TTS still owns the mic.
+                if (isSessionForegroundServiceRunning()) {
+                    Log.d(TAG, "Watchdog check: voice session is still active; keeping hotword paused")
+                    continue
+                }
+
+                Log.w(TAG, "Watchdog timeout: no active voice foreground service; recovering hotword")
+                isSessionActive = false
+                isListeningForCommand = false
+                resumeHotwordDetection()
+                break
+            }
+        }
+    }
+
+    /**
+     * getRunningServices is deprecated for general app discovery, but Android
+     * continues to expose the caller's own running services. We only inspect
+     * this app's SessionForegroundService as a liveness signal.
+     */
+    @Suppress("DEPRECATION")
+    private fun isSessionForegroundServiceRunning(): Boolean {
+        val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        return activityManager.getRunningServices(Int.MAX_VALUE).any { service ->
+            service.service.className == SessionForegroundService::class.java.name
         }
     }
 
