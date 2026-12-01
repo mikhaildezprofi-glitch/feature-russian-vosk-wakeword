@@ -3,6 +3,8 @@ name: Build & Check PR
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [feature/russian-vosk-wakeword]
 
 permissions:
   contents: read
