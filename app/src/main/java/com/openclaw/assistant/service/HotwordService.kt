@@ -248,20 +248,11 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        Log.w(TAG, "Task removed. Scheduling restart.")
-        val restartIntent = Intent(applicationContext, HotwordService::class.java)
-        val pendingIntent = PendingIntent.getService(
-            applicationContext,
-            1,
-            restartIntent,
-            PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val alarmManager = getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
-        alarmManager.setAndAllowWhileIdle(
-            android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
-            android.os.SystemClock.elapsedRealtime() + 3000,
-            pendingIntent
-        )
+        // Do not schedule a background service restart through AlarmManager.
+        // Android 12+ restricts background foreground-service starts, and a
+        // microphone FGS cannot rely on this PendingIntent as a restart path.
+        // The service already returns START_STICKY for system-managed recovery.
+        Log.w(TAG, "Task removed. Leaving recovery to the foreground-service lifecycle.")
     }
 
     override fun onDestroy() {
