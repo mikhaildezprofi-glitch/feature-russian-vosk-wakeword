@@ -355,16 +355,14 @@ class ChatController(
     val runId = payload["runId"].asStringOrNull()
     val state = payload["state"].asStringOrNull()
     Log.d("ChatDbg", "handleChatEvent: state=$state runId=$runId sessionKey=$sessionKey pendingRuns=${synchronized(pendingRuns){pendingRuns.toList()}}")
-    if (runId != null) {
-      val isPending =
-        synchronized(pendingRuns) {
-          pendingRuns.contains(runId)
-        }
-      // For terminal states, allow through even if runId is unknown (e.g. server-assigned runId
-      // that differs from the client-generated idempotencyKey). Non-terminal states still require
-      // the runId to be tracked to avoid processing stale streaming updates.
-      if (!isPending && state != "final" && state != "aborted" && state != "error") return
-    }
+    val isTerminalState = state == "final" || state == "aborted" || state == "error"
+    val pendingRunSnapshot = synchronized(pendingRuns) { pendingRuns.toSet() }
+    val isPendingRun = runId != null && pendingRunSnapshot.contains(runId)
+    // An untracked terminal event can belong to an older request. Never let it reload history
+    // while a newer run is pending, because that stale history could satisfy a voice waiter.
+    // Unknown terminal events remain acceptable when no request is active (e.g. reconnect replay).
+    if (!shouldAcceptChatTerminalEvent(isPendingRun, pendingRunSnapshot.isNotEmpty(), isTerminalState)) return
+    if (runId != null && !isPendingRun && !isTerminalState) return
 
     when (state) {
       "final", "aborted", "error" -> {
@@ -630,3 +628,13 @@ private fun JsonElement?.asLongOrNull(): Long? =
     is JsonPrimitive -> content.toLongOrNull()
     else -> null
   }
+
+
+internal fun shouldAcceptChatTerminalEvent(
+  isPendingRun: Boolean,
+  hasPendingRuns: Boolean,
+  isTerminalState: Boolean,
+): Boolean {
+  if (!isTerminalState) return isPendingRun
+  return isPendingRun || !hasPendingRuns
+}
