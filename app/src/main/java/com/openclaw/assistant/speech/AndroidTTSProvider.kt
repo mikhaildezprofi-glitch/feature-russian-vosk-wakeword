@@ -29,6 +29,8 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     private var tts: TextToSpeech? = null
     private var isInitialized = false
     private var pendingSpeak: (() -> Unit)? = null
+    @Volatile private var activeUtteranceId: String? = null
+    private val utteranceLock = Any()
     private val settings = SettingsRepository.getInstance(context)
     
     init {
@@ -186,12 +188,21 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     }
     
     override fun stop() {
-        tts?.stop()
+        synchronized(utteranceLock) {
+            activeUtteranceId = null
+            tts?.stop()
+        }
     }
     
     override fun shutdown() {
-        tts?.shutdown()
-        isInitialized = false
+        synchronized(utteranceLock) {
+            activeUtteranceId = null
+            pendingSpeak = null
+            tts?.stop()
+            tts?.shutdown()
+            tts = null
+            isInitialized = false
+        }
     }
     
     override fun isAvailable(): Boolean = isInitialized
@@ -206,38 +217,78 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     
     override fun speakWithProgress(text: String): Flow<TTSState> = callbackFlow {
         val utteranceId = UUID.randomUUID().toString()
-        
+
         val listener = object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                trySend(TTSState.Speaking)
+                if (utteranceId == this@AndroidTTSProvider.activeUtteranceId) {
+                    trySend(TTSState.Speaking)
+                }
             }
             override fun onDone(utteranceId: String?) {
-                trySend(TTSState.Done)
-                close()
+                if (finishUtteranceIfCurrent(utteranceId)) {
+                    trySend(TTSState.Done)
+                    close()
+                }
             }
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                trySend(TTSState.Error(context.getString(R.string.tts_error_stopped)))
-                close()
+                if (finishUtteranceIfCurrent(utteranceId)) {
+                    trySend(TTSState.Error(context.getString(R.string.tts_error_stopped)))
+                    close()
+                }
             }
             override fun onError(utteranceId: String?) {
+                if (finishUtteranceIfCurrent(utteranceId)) {
+                    trySend(TTSState.Error(context.getString(R.string.tts_error_generic)))
+                    close()
+                }
+            }
+        }
+
+        if (!isInitialized || tts == null) {
+            trySend(TTSState.Error(context.getString(R.string.tts_error_not_initialized)))
+            close()
+            return@callbackFlow
+        }
+
+        setupVoice()
+        trySend(TTSState.Preparing)
+        synchronized(utteranceLock) {
+            activeUtteranceId = utteranceId
+            tts?.setOnUtteranceProgressListener(listener)
+            val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            if (result != TextToSpeech.SUCCESS) {
+                if (activeUtteranceId == utteranceId) activeUtteranceId = null
                 trySend(TTSState.Error(context.getString(R.string.tts_error_generic)))
                 close()
             }
         }
 
-        if (isInitialized) {
-            setupVoice()
-            trySend(TTSState.Preparing)
-            tts?.setOnUtteranceProgressListener(listener)
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-        } else {
-            trySend(TTSState.Error(context.getString(R.string.tts_error_not_initialized)))
-            close()
+        awaitClose {
+            stopUtteranceIfCurrent(utteranceId)
         }
-        
-        awaitClose { stop() }
     }
-    
+
+    private fun finishUtteranceIfCurrent(callbackUtteranceId: String?): Boolean {
+        if (callbackUtteranceId == null) return false
+        return synchronized(utteranceLock) {
+            if (activeUtteranceId != callbackUtteranceId) {
+                false
+            } else {
+                activeUtteranceId = null
+                true
+            }
+        }
+    }
+
+    private fun stopUtteranceIfCurrent(utteranceId: String) {
+        synchronized(utteranceLock) {
+            if (activeUtteranceId == utteranceId) {
+                activeUtteranceId = null
+                tts?.stop()
+            }
+        }
+    }
+
     private fun splitText(text: String, maxLength: Int): List<String> {
         if (text.length <= maxLength) return listOf(text)
         
