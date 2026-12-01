@@ -230,6 +230,9 @@ class ChatController(
         pendingRuns.toList()
       }
     if (runIds.isEmpty()) return
+    // Detach cancelled runs locally before sending best-effort abort RPCs. Their late
+    // terminal events must no longer be able to complete a newer voice request.
+    runIds.forEach(::clearPendingRun)
     scope.launch {
       for (runId in runIds) {
         try {
