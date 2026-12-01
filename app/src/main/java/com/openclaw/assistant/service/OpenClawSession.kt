@@ -667,8 +667,9 @@ class OpenClawSession(
                 // logged but does not silently prevent command recognition.
                 requestRecognitionAudioFocus()
 
-                val listenResult = withTimeoutOrNull(30_000L) {
-                    speechManager.startListening(settings.speechLanguage.ifEmpty { null }, settings.speechSilenceTimeout).collectLatest { result ->
+                val listenResult = try {
+                    withTimeoutOrNull(30_000L) {
+                        speechManager.startListening(settings.speechLanguage.ifEmpty { null }, settings.speechSilenceTimeout).collectLatest { result ->
                         // Ignore queued callbacks from a recognizer attempt that has
                         // already been superseded by retry, interruption, or a new session.
                         if (listeningAttemptId != attemptId) return@collectLatest
@@ -757,6 +758,11 @@ class OpenClawSession(
                             else -> {}
                         }
                     }
+                    }
+                } finally {
+                    // Focus belongs to this recognizer attempt only. Release it
+                    // on results, terminal errors, timeouts, and cancellation.
+                    abandonAudioFocus()
                 }
 
                 if (listenResult == null && !hasActuallySpoken) {
