@@ -1110,9 +1110,12 @@ class OpenClawSession(
             startListening()
         } else {
             stopThinkingSound()
-            // TTS disabled & continuous conversation OFF: Return to IDLE
+            // TTS disabled & continuous conversation OFF: release the session
+            // exactly as the normal non-continuous TTS completion path does.
             currentState.value = AssistantState.IDLE
             SessionForegroundService.stop(context)
+            releaseWakeLock()
+            sendResumeBroadcast()
         }
     }
 
