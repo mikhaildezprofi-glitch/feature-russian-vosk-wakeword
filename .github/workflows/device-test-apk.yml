@@ -1,0 +1,51 @@
+name: Device Test APK
+
+on:
+  push:
+    branches:
+      - feature/russian-vosk-wakeword
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-test-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-standard-debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FIREBASE_ENABLED: "false"
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: temurin
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Configure Firebase stub
+        run: cp app/google-services.json.example app/google-services.json
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Standard Debug APK
+        run: ./gradlew --no-daemon assembleStandardDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: owner-voice-device-test-standard-debug
+          path: app/build/outputs/apk/standard/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
