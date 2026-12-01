@@ -1086,6 +1086,8 @@ class OpenClawSession(
             stopThinkingSound()
             currentState.value = AssistantState.ERROR
             errorMessage.value = e.message ?: context.getString(R.string.error_network)
+            stopAuxiliarySpeech()
+            releaseSessionForegroundForError()
         }
     }
 
