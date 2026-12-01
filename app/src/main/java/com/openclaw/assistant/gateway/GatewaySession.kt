@@ -174,7 +174,6 @@ class GatewaySession(
 
   private val json = Json { ignoreUnknownKeys = true }
   private val writeLock = Mutex()
-  private val pending = ConcurrentHashMap<String, CompletableDeferred<RpcResponse>>()
 
   @Volatile private var canvasHostUrl: String? = null
   @Volatile private var mainSessionKey: String? = null
@@ -298,6 +297,9 @@ class GatewaySession(
     private val client: OkHttpClient = buildClient()
     private var socket: WebSocket? = null
     private val loggerTag = "OpenClawGateway"
+    // RPC waiters belong to this socket only. A late close from an older
+    // connection must not cancel requests sent on a replacement connection.
+    private val pending = ConcurrentHashMap<String, CompletableDeferred<RpcResponse>>()
 
     val remoteAddress: String =
       if (endpoint.host.contains(":")) {
@@ -338,12 +340,14 @@ class GatewaySession(
           put("method", JsonPrimitive(method))
           if (params != null) put("params", params)
         }
-      sendJson(frame)
       return try {
+        sendJson(frame)
         withTimeout(timeoutMs) { deferred.await() }
       } catch (err: TimeoutCancellationException) {
-        pending.remove(id)
         throw IllegalStateException("request timeout")
+      } finally {
+        // Covers success, timeout, caller cancellation, and send failures.
+        pending.remove(id, deferred)
       }
     }
 
