@@ -417,28 +417,41 @@ class GatewaySession(
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
-        scope.launch { handleMessage(text) }
+        if (isClosed.get() || socket !== webSocket || currentConnection !== this@Connection) return
+        scope.launch {
+          // A frame may already be queued when the socket is replaced. Do not
+          // let events from that retired connection mutate the active chat.
+          if (!isClosed.get() && socket === webSocket && currentConnection === this@Connection) {
+            handleMessage(text)
+          }
+        }
       }
 
       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        if (webSocket !== socket) return
         if (!connectDeferred.isCompleted) {
           connectDeferred.completeExceptionally(t)
         }
         if (isClosed.compareAndSet(false, true)) {
           failPending()
           closedDeferred.complete(Unit)
-          onDisconnected("Gateway error: ${t.message ?: t::class.java.simpleName}")
+          if (currentConnection === this@Connection) {
+            onDisconnected("Gateway error: ${t.message ?: t::class.java.simpleName}")
+          }
         }
       }
 
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        if (webSocket !== socket) return
         if (!connectDeferred.isCompleted) {
           connectDeferred.completeExceptionally(IllegalStateException("Gateway closed: $reason"))
         }
         if (isClosed.compareAndSet(false, true)) {
           failPending()
           closedDeferred.complete(Unit)
-          onDisconnected("Gateway closed: $reason")
+          if (currentConnection === this@Connection) {
+            onDisconnected("Gateway closed: $reason")
+          }
         }
       }
     }
