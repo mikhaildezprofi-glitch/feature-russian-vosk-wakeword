@@ -62,9 +62,16 @@ class SessionForegroundService : Service() {
             if (stopping) return
             // Timed WakeLocks do not extend when acquire() is called while held.
             // Release and reacquire before the five-minute timeout instead.
-            releaseWakeLock()
-            acquireWakeLock()
-            wakeLockHandler.postDelayed(this, 4 * 60 * 1000L)
+            try {
+                releaseWakeLock()
+                acquireWakeLock()
+            } catch (e: RuntimeException) {
+                // The foreground service remains valid even if the optional CPU
+                // lock cannot be renewed; do not crash the service from Handler.
+                Log.w(TAG, "WakeLock renewal failed", e)
+            } finally {
+                if (!stopping) wakeLockHandler.postDelayed(this, 4 * 60 * 1000L)
+            }
         }
     }
 
@@ -98,7 +105,13 @@ class SessionForegroundService : Service() {
             return START_NOT_STICKY
         }
         stopping = false
-        acquireWakeLock()
+        try {
+            acquireWakeLock()
+        } catch (e: RuntimeException) {
+            // Microphone foreground operation must not fail solely because the
+            // optional CPU WakeLock could not be acquired.
+            Log.w(TAG, "Unable to acquire session WakeLock", e)
+        }
         wakeLockHandler.removeCallbacks(wakeLockRenewal)
         wakeLockHandler.postDelayed(wakeLockRenewal, 4 * 60 * 1000L)
         Log.d(TAG, "Session foreground service started")
