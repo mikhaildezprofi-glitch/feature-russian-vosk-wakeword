@@ -27,6 +27,7 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     private var tts: TextToSpeech? = null
     private var isInitialized = false
     @Volatile private var activeUtteranceId: String? = null
+    private var activeUtteranceCancel: (() -> Unit)? = null
     private val utteranceLock = Any()
     private val settings = SettingsRepository.getInstance(context)
     
@@ -146,6 +147,8 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     override fun stop() {
         synchronized(utteranceLock) {
             activeUtteranceId = null
+            activeUtteranceCancel?.invoke()
+            activeUtteranceCancel = null
             tts?.stop()
         }
     }
@@ -208,11 +211,25 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
         setupVoice()
         trySend(TTSState.Preparing)
         synchronized(utteranceLock) {
+            // Only one platform TTS listener exists. Complete the previous flow
+            // before replacing it so an interrupted utterance cannot hang forever.
+            if (activeUtteranceId != null) {
+                activeUtteranceId = null
+                activeUtteranceCancel?.invoke()
+                activeUtteranceCancel = null
+            }
             activeUtteranceId = utteranceId
+            activeUtteranceCancel = {
+                trySend(TTSState.Error(context.getString(R.string.tts_error_stopped)))
+                close()
+            }
             tts?.setOnUtteranceProgressListener(listener)
             val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             if (result != TextToSpeech.SUCCESS) {
-                if (activeUtteranceId == utteranceId) activeUtteranceId = null
+                if (activeUtteranceId == utteranceId) {
+                    activeUtteranceId = null
+                    activeUtteranceCancel = null
+                }
                 trySend(TTSState.Error(context.getString(R.string.tts_error_generic)))
                 close()
             }
@@ -230,6 +247,7 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
                 false
             } else {
                 activeUtteranceId = null
+                activeUtteranceCancel = null
                 true
             }
         }
@@ -239,6 +257,7 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
         synchronized(utteranceLock) {
             if (activeUtteranceId == utteranceId) {
                 activeUtteranceId = null
+                activeUtteranceCancel = null
                 tts?.stop()
             }
         }
