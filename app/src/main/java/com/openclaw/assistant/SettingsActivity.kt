@@ -1412,7 +1412,9 @@ fun SettingsScreen(
                                     }
                                 }
                             }
-// Voice Speed (All providers except ElevenLabs which has its own speed setting)
+                        }
+
+                        // Voice Speed (All providers except ElevenLabs which has its own speed setting)
                         if (ttsType != SettingsRepository.TTS_TYPE_ELEVENLABS) {
                             Spacer(modifier = Modifier.height(16.dp))
                             Row(
