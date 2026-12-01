@@ -15,12 +15,12 @@ import kotlin.math.sqrt
  */
 internal class OwnerVoiceEmbeddingEngine(modelFile: File) : Closeable {
     private val extractor = SpeakerEmbeddingExtractor(
-        SpeakerEmbeddingExtractorConfig.builder()
-            .setModel(modelFile.absolutePath)
-            .setNumThreads(2)
-            .setDebug(false)
-            .setProvider("cpu")
-            .build()
+        SpeakerEmbeddingExtractorConfig(
+            model = modelFile.absolutePath,
+            numThreads = 2,
+            debug = false,
+            provider = "cpu",
+        )
     )
 
     /**
