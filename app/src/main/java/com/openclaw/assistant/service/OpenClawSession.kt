@@ -441,6 +441,8 @@ class OpenClawSession(
         SessionForegroundService.stop(context)
         ownerVoiceDiagnosticJob?.cancel()
         ownerVoiceDiagnosticJob = null
+        requestJob?.cancel()
+        requestJob = null
         scope.cancel()
         speechManager.destroy()
         ttsManager.stop()
@@ -455,6 +457,8 @@ class OpenClawSession(
         listeningAttemptId++
         listeningJob?.cancel()
         listeningJob = null
+        requestJob?.cancel()
+        requestJob = null
         speakingJob?.cancel()
         speakingJob = null
         ownerVoiceDiagnosticJob?.cancel()
@@ -520,6 +524,7 @@ class OpenClawSession(
     override val viewModelStore: androidx.lifecycle.ViewModelStore = androidx.lifecycle.ViewModelStore()
 
     private var listeningJob: Job? = null
+    private var requestJob: Job? = null
     private var speakingJob: Job? = null
     private var isUserDismissed = false
     private var ownerVoiceDiagnosticPending = true
@@ -805,7 +810,8 @@ class OpenClawSession(
             scheduleInitialFillerPhrase()
         }
 
-        scope.launch {
+        requestJob?.cancel()
+        requestJob = scope.launch {
             val agentId = settings.defaultAgentId.takeIf { it.isNotBlank() && it != "main" }
             val voiceBackendId = resolveVoiceSessionBackendId()
             if (!isOpenClawVoiceTarget() && voiceBackendId == null) {
@@ -828,7 +834,9 @@ class OpenClawSession(
                 } else {
                     null
                 }
-            } catch (e: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
                 cancelInitialFillerPhrase()
                 cancelWaitPhraseTimer()
                 stopThinkingSound()
@@ -1030,6 +1038,8 @@ class OpenClawSession(
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = context.getString(R.string.error_no_response)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e(TAG, "Gateway error", e)
             cancelInitialFillerPhrase()
@@ -1054,7 +1064,9 @@ class OpenClawSession(
                 sessionId = settings.sessionId,
                 agentId = agentId,
             )
-        } catch (e: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
             cancelWaitPhraseTimer(); cancelInitialFillerPhrase(); stopThinkingSound()
             currentState.value = AssistantState.ERROR
             errorMessage.value = e.message ?: context.getString(R.string.error_network)
@@ -1149,6 +1161,8 @@ class OpenClawSession(
         stopThinkingSound()
         stopAuxiliarySpeech()
         listeningJob?.cancel()
+        requestJob?.cancel()
+        requestJob = null
         sendPauseBroadcast()
         ignoreNextTtsStop = true
         ttsManager.stop()
