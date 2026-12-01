@@ -43,6 +43,7 @@ import androidx.compose.ui.res.stringResource
 import com.openclaw.assistant.R
 import com.openclaw.assistant.OpenClawApplication
 import com.openclaw.assistant.backend.VoiceBackendSelector
+import com.openclaw.assistant.chat.isNewAssistantMessage
 import com.openclaw.assistant.data.SettingsRepository
 import com.openclaw.assistant.api.OpenClawClient
 import com.openclaw.assistant.speech.SpeechRecognizerManager
@@ -1037,9 +1038,7 @@ class OpenClawSession(
             if (completion.error != null) {
                 throw IllegalStateException(completion.error)
             }
-            if (completion.responseMessageId == null ||
-                completion.responseMessageId == previousAssistantMessageId
-            ) {
+            if (!isNewAssistantMessage(completion.responseMessageId, previousAssistantMessageId)) {
                 throw IllegalStateException("Gateway did not return a new assistant message for this voice request")
             }
             val responseText = completion.responseText
