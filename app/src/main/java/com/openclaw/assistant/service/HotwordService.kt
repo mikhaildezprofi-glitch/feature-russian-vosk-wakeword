@@ -90,6 +90,8 @@ class HotwordService : Service(), VoskRecognitionListener {
     private var watchdogJob: Job? = null
     private var audioStabilityJob: Job? = null
     private var retryJob: Job? = null
+    private var previousUncaughtExceptionHandler: Thread.UncaughtExceptionHandler? = null
+    private var installedUncaughtExceptionHandler: Thread.UncaughtExceptionHandler? = null
     private val SESSION_TIMEOUT_MS = 5 * 60 * 1000L // 5 minutes
 
     private fun debugLog(message: String) {
@@ -140,8 +142,8 @@ class HotwordService : Service(), VoskRecognitionListener {
         super.onCreate()
 
         // Safety net: catch uncaught Vosk thread crashes to prevent app-wide crash
-        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        previousUncaughtExceptionHandler = Thread.getDefaultUncaughtExceptionHandler()
+        val handler = Thread.UncaughtExceptionHandler { thread, throwable ->
             val isVoskCrash = throwable.stackTrace.any {
                 it.className.startsWith("org.vosk")
             }
@@ -153,31 +155,26 @@ class HotwordService : Service(), VoskRecognitionListener {
                     }
                     getSharedPreferences("hotword_prefs", Context.MODE_PRIVATE)
                         .edit().putBoolean("vosk_unsupported", true).apply()
-                    // Don't resume - device doesn't support Vosk
-                } else if (throwable is RuntimeException && throwable.message == "error reading audio buffer") {
-                    // Mic unavailability during Vosk read — use exponential backoff to avoid
-                    // tight restart loops when the mic is persistently unavailable.
-                    speechService = null
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        if (!isSessionActive) {
-                            scheduleAudioRetry()
-                        }
-                    }
+                    // Don't resume - device does not support Vosk.
                 } else {
                     if (BuildConfig.FIREBASE_ENABLED) {
                         FirebaseCrashlytics.getInstance().recordException(throwable)
                     }
-                    speechService = null
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         if (!isSessionActive) {
-                            resumeHotwordDetection()
+                            val failedService = speechService
+                            speechService = null
+                            failedService?.shutdown()
+                            scheduleAudioRetry()
                         }
                     }
                 }
             } else {
-                previousHandler?.uncaughtException(thread, throwable)
+                previousUncaughtExceptionHandler?.uncaughtException(thread, throwable)
             }
         }
+        installedUncaughtExceptionHandler = handler
+        Thread.setDefaultUncaughtExceptionHandler(handler)
 
         settings = SettingsRepository.getInstance(this)
 
@@ -250,10 +247,17 @@ class HotwordService : Service(), VoskRecognitionListener {
             unregisterReceiver(controlReceiver)
         } catch (e: Exception) {}
         scope.cancel()
+        audioStabilityJob?.cancel()
+        retryJob?.cancel()
         speechService?.shutdown()
         speechService = null
         model?.close()
         model = null
+        if (Thread.getDefaultUncaughtExceptionHandler() === installedUncaughtExceptionHandler) {
+            Thread.setDefaultUncaughtExceptionHandler(previousUncaughtExceptionHandler)
+        }
+        installedUncaughtExceptionHandler = null
+        previousUncaughtExceptionHandler = null
     }
 
     private fun showPermissionNotification() {
