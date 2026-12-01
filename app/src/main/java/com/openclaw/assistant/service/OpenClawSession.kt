@@ -1035,9 +1035,7 @@ class OpenClawSession(
             if (completion.error != null) {
                 throw IllegalStateException(completion.error)
             }
-            val responseText = nodeRuntime.chatMessages.value
-                .lastOrNull { it.role == "assistant" }
-                ?.content?.firstOrNull { it.type == "text" }?.text
+            val responseText = completion.responseText
 
             cancelWaitPhraseTimer()
 
