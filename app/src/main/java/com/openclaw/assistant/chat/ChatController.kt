@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -19,6 +21,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+
+data class ChatRunCompletion(val requestId: String, val error: String? = null)
 
 class ChatController(
   private val scope: CoroutineScope,
@@ -45,6 +49,8 @@ class ChatController(
   val thinkingLevel: StateFlow<String> = _thinkingLevel.asStateFlow()
 
   private val _pendingRunCount = MutableStateFlow(0)
+  private val _runCompletions = MutableSharedFlow<ChatRunCompletion>(replay = 16, extraBufferCapacity = 16)
+  val runCompletions: SharedFlow<ChatRunCompletion> = _runCompletions
   val pendingRunCount: StateFlow<Int> = _pendingRunCount.asStateFlow()
 
   private val _streamingAssistantText = MutableStateFlow<String?>(null)
@@ -58,6 +64,7 @@ class ChatController(
   val sessions: StateFlow<List<ChatSessionEntry>> = _sessions.asStateFlow()
 
   private val pendingRuns = mutableSetOf<String>()
+  private val requestIdByGatewayRunId = ConcurrentHashMap<String, String>()
   // Monotonic revision prevents an older history RPC from overwriting state after
   // another request starts and finishes while that RPC is still in flight.
   private var pendingRunRevision = 0L
@@ -70,6 +77,11 @@ class ChatController(
 
   fun onDisconnected(message: String) {
     _healthOk.value = false
+    val disconnectedRuns = synchronized(pendingRuns) { pendingRuns.toList() }
+    disconnectedRuns.forEach { gatewayRunId ->
+      val requestId = requestIdByGatewayRunId.remove(gatewayRunId) ?: gatewayRunId
+      _runCompletions.tryEmit(ChatRunCompletion(requestId, message.ifBlank { "Gateway disconnected" }))
+    }
     // Not an error; keep connection status in the UI pill.
     _errorText.value = null
     clearPendingRuns()
@@ -131,12 +143,12 @@ class ChatController(
     thinkingLevel: String,
     attachments: List<OutgoingAttachment>,
     modelName: String? = null,
-  ) {
+  ): String? {
     val trimmed = message.trim()
-    if (trimmed.isEmpty() && attachments.isEmpty()) return
+    if (trimmed.isEmpty() && attachments.isEmpty()) return null
     if (!_healthOk.value) {
       _errorText.value = "Gateway health not OK; cannot send"
-      return
+      return null
     }
 
     val runId = UUID.randomUUID().toString()
@@ -168,6 +180,7 @@ class ChatController(
           timestampMs = System.currentTimeMillis(),
         )
 
+    requestIdByGatewayRunId[runId] = runId
     armPendingRunTimeout(runId)
     synchronized(pendingRuns) {
       pendingRuns.add(runId)
@@ -227,6 +240,8 @@ class ChatController(
           return@launch
         }
         if (actualRunId != runId) {
+          requestIdByGatewayRunId.remove(runId)
+          requestIdByGatewayRunId[actualRunId] = runId
           clearPendingRun(runId)
           armPendingRunTimeout(actualRunId)
           synchronized(pendingRuns) {
@@ -239,9 +254,12 @@ class ChatController(
         if (err is CancellationException) throw err
         Log.e("ChatDbg", "chat.send error: ${err.message}")
         clearPendingRun(runId)
+        requestIdByGatewayRunId.remove(runId)
         _errorText.value = err.message
+        _runCompletions.tryEmit(ChatRunCompletion(runId, err.message ?: "Gateway request failed"))
       }
     }
+    return runId
   }
 
   fun abort() {
@@ -252,7 +270,11 @@ class ChatController(
     if (runIds.isEmpty()) return
     // Detach cancelled runs locally before sending best-effort abort RPCs. Their late
     // terminal events must no longer be able to complete a newer voice request.
-    runIds.forEach(::clearPendingRun)
+    runIds.forEach { gatewayRunId ->
+      clearPendingRun(gatewayRunId)
+      val requestId = requestIdByGatewayRunId.remove(gatewayRunId) ?: gatewayRunId
+      _runCompletions.tryEmit(ChatRunCompletion(requestId, "Request cancelled"))
+    }
     scope.launch {
       for (runId in runIds) {
         try {
@@ -398,6 +420,7 @@ class ChatController(
         }
         // Clear the specific pending run if known, otherwise clear all pending runs.
         val knownPending = runId != null && synchronized(pendingRuns) { pendingRuns.contains(runId) }
+        val completedRequestId = runId?.let { requestIdByGatewayRunId.remove(it) ?: it }
         if (knownPending && runId != null) clearPendingRun(runId) else clearPendingRuns()
         pendingToolCallsById.clear()
         publishPendingToolCalls()
@@ -424,6 +447,9 @@ class ChatController(
             _messages.value = history.messages
             _sessionId.value = history.sessionId
             history.thinkingLevel?.trim()?.takeIf { it.isNotEmpty() }?.let { _thinkingLevel.value = it }
+            if (completedRequestId != null) {
+              _runCompletions.emit(ChatRunCompletion(completedRequestId, if (state == "error") _errorText.value else null))
+            }
           } catch (_: Throwable) {
             // best-effort
           }
