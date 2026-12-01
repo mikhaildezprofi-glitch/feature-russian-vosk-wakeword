@@ -22,7 +22,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
-data class ChatRunCompletion(val requestId: String, val error: String? = null)
+data class ChatRunCompletion(val requestId: String, val error: String? = null, val responseText: String? = null)
 
 class ChatController(
   private val scope: CoroutineScope,
@@ -470,19 +470,27 @@ class ChatController(
             val stillCurrent = synchronized(pendingRuns) {
               pendingRunRevision == historyRevision && pendingRuns.isEmpty()
             }
-            if (!stillCurrent || _sessionKey.value != historySessionKey) {
-              Log.d("ChatDbg", "handleChatEvent: discarding stale history response")
-            } else {
+            val responseText = if (stillCurrent && _sessionKey.value == historySessionKey) {
               val lastMsg = history.messages.lastOrNull()
               Log.d("ChatDbg", "handleChatEvent: history reloaded msgCount=${history.messages.size} state=$state lastRole=${lastMsg?.role} lastText=${lastMsg?.content?.firstOrNull()?.text?.take(50)}")
               _messages.value = history.messages
               _sessionId.value = history.sessionId
               history.thinkingLevel?.trim()?.takeIf { it.isNotEmpty() }?.let { _thinkingLevel.value = it }
+              history.messages.lastOrNull { it.role == "assistant" }
+                ?.content?.firstOrNull { it.type == "text" }?.text
+            } else {
+              Log.d("ChatDbg", "handleChatEvent: discarding stale history response")
+              null
             }
-            // The run has reached a terminal state even if this history snapshot was
-            // stale. Never leave the voice waiter hanging because UI refresh was skipped.
+            // Return the assistant text captured from this terminal event's history
+            // refresh. Never let the voice layer read a later, unrelated UI message.
             if (completedRequestId != null) {
-              _runCompletions.emit(ChatRunCompletion(completedRequestId, if (state == "error") _errorText.value else null))
+              val completionError = when {
+                state == "error" -> _errorText.value
+                responseText.isNullOrBlank() -> "Could not safely associate a response with this voice request"
+                else -> null
+              }
+              _runCompletions.emit(ChatRunCompletion(completedRequestId, completionError, responseText))
             }
           } catch (err: Throwable) {
             if (err is CancellationException) throw err
