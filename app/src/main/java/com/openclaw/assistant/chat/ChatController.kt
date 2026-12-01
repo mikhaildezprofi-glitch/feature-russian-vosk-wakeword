@@ -233,7 +233,22 @@ class ChatController(
         Log.d("ChatDbg", "chat.send response: actualRunId=$actualRunId (same=${actualRunId == runId}) res=$res")
         val requestStillPending = synchronized(pendingRuns) {
           awaitingRunAck.remove(runId)
-          pendingRuns.contains(runId)
+          if (!pendingRuns.contains(runId)) {
+            false
+          } else {
+            if (actualRunId != runId) {
+              // Publish the actual ID and its request mapping atomically with removing
+              // the provisional ID, so a terminal event cannot fall into the gap.
+              pendingRuns.remove(runId)
+              pendingRunRevision++
+              requestIdByGatewayRunId.remove(runId)
+              requestIdByGatewayRunId[actualRunId] = runId
+              pendingRuns.add(actualRunId)
+              pendingRunRevision++
+              _pendingRunCount.value = pendingRuns.size
+            }
+            true
+          }
         }
         if (!requestStillPending) {
           // A terminal event may have completed this request before the acknowledgement.
@@ -253,15 +268,8 @@ class ChatController(
           return@launch
         }
         if (actualRunId != runId) {
-          requestIdByGatewayRunId.remove(runId)
-          requestIdByGatewayRunId[actualRunId] = runId
-          clearPendingRun(runId)
+          pendingRunTimeoutJobs.remove(runId)?.cancel()
           armPendingRunTimeout(actualRunId)
-          synchronized(pendingRuns) {
-            pendingRuns.add(actualRunId)
-            pendingRunRevision++
-            _pendingRunCount.value = pendingRuns.size
-          }
         }
         // Replay a terminal event that arrived before chat.send told us the actual ID.
         earlyTerminalEventsByRunId.remove(actualRunId)?.let(::handleChatEvent)
