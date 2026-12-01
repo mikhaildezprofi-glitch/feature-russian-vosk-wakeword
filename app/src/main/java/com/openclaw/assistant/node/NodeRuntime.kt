@@ -1104,9 +1104,11 @@ class NodeRuntime(context: Context) {
     chat.abort()
   }
 
-  fun sendChat(message: String, thinking: String, attachments: List<OutgoingAttachment>, modelName: String? = null) {
-    chat.sendMessage(message = message, thinkingLevel = thinking, attachments = attachments, modelName = modelName)
+  fun sendChat(message: String, thinking: String, attachments: List<OutgoingAttachment>, modelName: String? = null): String? {
+    return chat.sendMessage(message = message, thinkingLevel = thinking, attachments = attachments, modelName = modelName)
   }
+
+  val chatRunCompletions = chat.runCompletions
 
   private fun handleGatewayEvent(event: String, payloadJson: String?) {
     if (event == "voicewake.changed") {
