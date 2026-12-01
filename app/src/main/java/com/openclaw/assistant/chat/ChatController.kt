@@ -58,6 +58,9 @@ class ChatController(
   val sessions: StateFlow<List<ChatSessionEntry>> = _sessions.asStateFlow()
 
   private val pendingRuns = mutableSetOf<String>()
+  // Monotonic revision prevents an older history RPC from overwriting state after
+  // another request starts and finishes while that RPC is still in flight.
+  private var pendingRunRevision = 0L
   private val pendingRunTimeoutJobs = ConcurrentHashMap<String, Job>()
   private val pendingRunTimeoutMs = 300_000L
 
@@ -168,6 +171,7 @@ class ChatController(
     armPendingRunTimeout(runId)
     synchronized(pendingRuns) {
       pendingRuns.add(runId)
+      pendingRunRevision++
       _pendingRunCount.value = pendingRuns.size
     }
 
@@ -227,6 +231,7 @@ class ChatController(
           armPendingRunTimeout(actualRunId)
           synchronized(pendingRuns) {
             pendingRuns.add(actualRunId)
+            pendingRunRevision++
             _pendingRunCount.value = pendingRuns.size
           }
         }
@@ -397,11 +402,23 @@ class ChatController(
         pendingToolCallsById.clear()
         publishPendingToolCalls()
         _streamingAssistantText.value = null
+        val historySessionKey = _sessionKey.value
+        val historyRevision = synchronized(pendingRuns) { pendingRunRevision }
         scope.launch {
           try {
             val historyJson =
-              session.request("chat.history", """{"sessionKey":"${_sessionKey.value}"}""")
-            val history = parseHistory(historyJson, sessionKey = _sessionKey.value, previousMessages = _messages.value)
+              session.request("chat.history", """{"sessionKey":"$historySessionKey"}""")
+            val history = parseHistory(historyJson, sessionKey = historySessionKey, previousMessages = _messages.value)
+            // A newer request may have started and even completed while chat.history
+            // was in flight. Compare the monotonic revision, not just pendingRunCount:
+            // a count can return to zero and hide that intervening request.
+            val stillCurrent = synchronized(pendingRuns) {
+              pendingRunRevision == historyRevision && pendingRuns.isEmpty()
+            }
+            if (!stillCurrent || _sessionKey.value != historySessionKey) {
+              Log.d("ChatDbg", "handleChatEvent: discarding stale history response")
+              return@launch
+            }
             val lastMsg = history.messages.lastOrNull()
             Log.d("ChatDbg", "handleChatEvent: history reloaded msgCount=${history.messages.size} state=$state lastRole=${lastMsg?.role} lastText=${lastMsg?.content?.firstOrNull()?.text?.take(50)}")
             _messages.value = history.messages
@@ -487,7 +504,7 @@ class ChatController(
   private fun clearPendingRun(runId: String) {
     pendingRunTimeoutJobs.remove(runId)?.cancel()
     synchronized(pendingRuns) {
-      pendingRuns.remove(runId)
+      if (pendingRuns.remove(runId)) pendingRunRevision++
       _pendingRunCount.value = pendingRuns.size
     }
   }
@@ -498,7 +515,10 @@ class ChatController(
     }
     pendingRunTimeoutJobs.clear()
     synchronized(pendingRuns) {
-      pendingRuns.clear()
+      if (pendingRuns.isNotEmpty()) {
+        pendingRuns.clear()
+        pendingRunRevision++
+      }
       _pendingRunCount.value = 0
     }
   }
