@@ -230,24 +230,35 @@ class OpenClawSession(
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        sessionArgs = args
-        ownerVoiceDiagnosticJob?.cancel()
-        ownerVoiceDiagnosticPending = true
+        val resumeExistingVoiceSession = currentState.value == AssistantState.LISTENING ||
+                currentState.value == AssistantState.THINKING ||
+                currentState.value == AssistantState.SPEAKING ||
+                currentState.value == AssistantState.PREPARING_SPEECH ||
+                currentState.value == AssistantState.PROCESSING
+
+        if (!resumeExistingVoiceSession) {
+            sessionArgs = args
+            ownerVoiceDiagnosticJob?.cancel()
+            ownerVoiceDiagnosticPending = true
+        }
 
         // Recreate scope if it was cancelled by a previous onHide()
         if (!scope.isActive) {
             scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
         }
 
-        // Ensure any existing SpeechRecognizerManager is cleaned up before creating a new one
-        if (this::speechManager.isInitialized) {
-            try {
-                speechManager.destroy()
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to destroy existing SpeechRecognizerManager before recreation", e)
+        // An active hidden session still owns its recognizer. Replacing it here
+        // would detach the running listening flow from its manager.
+        if (!resumeExistingVoiceSession) {
+            if (this::speechManager.isInitialized) {
+                try {
+                    speechManager.destroy()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to destroy existing SpeechRecognizerManager before recreation", e)
+                }
             }
+            speechManager = SpeechRecognizerManager(context)
         }
-        speechManager = SpeechRecognizerManager(context)
 
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_RESUME)
@@ -270,7 +281,15 @@ class OpenClawSession(
 
         // PAUSE Hotword Service to prevent microphone conflict
         sendPauseBroadcast()
-        
+
+        // onHide() deliberately keeps active voice sessions alive. A repeated
+        // onShow() must restore the UI without replacing the recognizer, creating
+        // another chat session, or starting a duplicate recognition flow.
+        if (resumeExistingVoiceSession) {
+            Log.d(TAG, "Re-showing existing voice session; preserving active audio flow")
+            return
+        }
+
         // SESSION MANAGEMENT
         if (isOpenClawVoiceTarget()) {
             // Gateway mode: manage session on the gateway side, not in local DB
