@@ -301,6 +301,12 @@ class ChatController(
         _healthOk.value = true
       }
       "seqGap" -> {
+        val reason = "Gateway event stream interrupted"
+        val interruptedRuns = synchronized(pendingRuns) { pendingRuns.toList() }
+        interruptedRuns.forEach { gatewayRunId ->
+          val requestId = requestIdByGatewayRunId.remove(gatewayRunId) ?: gatewayRunId
+          _runCompletions.tryEmit(ChatRunCompletion(requestId, reason))
+        }
         _errorText.value = "Event stream interrupted; try refreshing."
         clearPendingRuns()
       }
