@@ -432,10 +432,13 @@ class ChatController(
     val isTerminalState = state == "final" || state == "aborted" || state == "error"
     val pendingRunSnapshot = synchronized(pendingRuns) { pendingRuns.toSet() }
     val isPendingRun = runId != null && pendingRunSnapshot.contains(runId)
-    if (isTerminalState && runId != null && !isPendingRun) {
-      val soleAwaitingAck = synchronized(pendingRuns) {
-        if (pendingRuns.size == 1 && awaitingRunAck.size == 1) awaitingRunAck.firstOrNull() else null
-      }
+    if (runId != null && shouldBufferEarlyTerminalEvent(
+        isTerminalState = isTerminalState,
+        isPendingRun = isPendingRun,
+        pendingRunCount = pendingRunSnapshot.size,
+        awaitingAckCount = synchronized(pendingRuns) { awaitingRunAck.size },
+      )) {
+      val soleAwaitingAck = synchronized(pendingRuns) { awaitingRunAck.firstOrNull() }
       if (soleAwaitingAck != null) {
         earlyTerminalEventsByRunId[runId] = payloadJson
         Log.d("ChatDbg", "handleChatEvent: buffered early terminal event runId=$runId awaiting=$soleAwaitingAck")
@@ -761,6 +764,15 @@ private fun JsonElement?.asLongOrNull(): Long? =
     else -> null
   }
 
+
+internal fun shouldBufferEarlyTerminalEvent(
+  isTerminalState: Boolean,
+  isPendingRun: Boolean,
+  pendingRunCount: Int,
+  awaitingAckCount: Int,
+): Boolean {
+  return isTerminalState && !isPendingRun && pendingRunCount == 1 && awaitingAckCount == 1
+}
 
 internal fun shouldAcceptChatTerminalEvent(
   isPendingRun: Boolean,
