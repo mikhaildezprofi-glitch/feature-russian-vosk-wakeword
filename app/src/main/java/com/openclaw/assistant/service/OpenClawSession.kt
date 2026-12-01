@@ -427,6 +427,8 @@ class OpenClawSession(
     }
 
     private fun cleanupSession() {
+        // Invalidate queued recognition callbacks before tearing down the flow.
+        listeningAttemptId++
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_STOP)
 
@@ -662,6 +664,9 @@ class OpenClawSession(
 
                 val listenResult = withTimeoutOrNull(30_000L) {
                     speechManager.startListening(settings.speechLanguage.ifEmpty { null }, settings.speechSilenceTimeout).collectLatest { result ->
+                        // Ignore queued callbacks from a recognizer attempt that has
+                        // already been superseded by retry, interruption, or a new session.
+                        if (listeningAttemptId != attemptId) return@collectLatest
                         when (result) {
                             is SpeechResult.Ready -> {
                                 Log.d(TAG, "SpeechResult.Ready received, transitioning to LISTENING")
