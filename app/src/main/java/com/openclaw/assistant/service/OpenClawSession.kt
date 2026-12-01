@@ -88,6 +88,8 @@ class OpenClawSession(
     // Repository
     private val chatRepository = com.openclaw.assistant.data.repository.ChatRepository.getInstance(context)
     private var currentSessionId: String? = null
+    // Invalidates delayed UI callbacks from older recognition attempts.
+    private var listeningAttemptId = 0L
     
     private var scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var initialFillerPhraseJob: Job? = null
@@ -516,11 +518,16 @@ class OpenClawSession(
         errorMessage.value = null
         audioLevel.value = 0f
 
-        // Fallback: if SpeechResult.Ready doesn't arrive within 2s, force LISTENING
-        // so users don't see "Processing" indefinitely while the recognizer warms up
+        // Tie the Ready fallback to this exact recognition attempt. A stale
+        // timer must not overwrite the state of a later retry/session.
+        val attemptId = ++listeningAttemptId
         scope.launch {
             delay(2000L)
-            if (currentState.value == AssistantState.PROCESSING) {
+            if (
+                listeningAttemptId == attemptId &&
+                listeningJob?.isActive == true &&
+                currentState.value == AssistantState.PROCESSING
+            ) {
                 Log.w(TAG, "SpeechResult.Ready timeout — forcing LISTENING state")
                 currentState.value = AssistantState.LISTENING
             }
