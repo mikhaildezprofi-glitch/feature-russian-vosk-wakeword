@@ -212,7 +212,7 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
                 val probe = try {
                     withContext(Dispatchers.Default) { modelEngine.computeEmbedding(samples) }
                 } finally {
-                    samples.fill(0)
+                    samples.fill(0f)
                 }
                 val enrolled = OwnerVoiceProfileCodec.decodeProfiles(settings.ownerVoiceProfile)
                     ?: throw IOException("Saved voice profile is missing or damaged")
