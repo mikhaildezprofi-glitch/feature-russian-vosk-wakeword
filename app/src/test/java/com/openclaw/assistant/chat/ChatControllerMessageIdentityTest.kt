@@ -115,4 +115,25 @@ class ChatControllerMessageIdentityTest {
     ))
   }
 
+  @Test
+  fun responseTextComesFromLatestAssistantMessageNotUserOrTool() {
+    val messages = listOf(
+      ChatMessage("u1", "user", listOf(ChatMessageContent(text = "question")), 1L),
+      ChatMessage("a1", "assistant", listOf(ChatMessageContent(text = "older reply")), 2L),
+      ChatMessage("u2", "user", listOf(ChatMessageContent(text = "next question")), 3L),
+      ChatMessage("a2", "assistant", listOf(ChatMessageContent(type = "tool", text = null), ChatMessageContent(text = "matching latest reply")), 4L),
+    )
+
+    assertEquals("matching latest reply", extractLatestAssistantResponseText(messages))
+  }
+
+  @Test
+  fun responseTextIsNullWhenHistoryHasNoAssistantText() {
+    val messages = listOf(
+      ChatMessage("u1", "user", listOf(ChatMessageContent(text = "question")), 1L),
+    )
+
+    assertEquals(null, extractLatestAssistantResponseText(messages))
+  }
+
 }
