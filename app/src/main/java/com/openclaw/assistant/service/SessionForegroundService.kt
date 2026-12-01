@@ -55,6 +55,15 @@ class SessionForegroundService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private val wakeLockHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile private var stopping = false
+    private val wakeLockRenewal = object : Runnable {
+        override fun run() {
+            if (stopping) return
+            acquireWakeLock()
+            wakeLockHandler.postDelayed(this, 4 * 60 * 1000L)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -85,12 +94,17 @@ class SessionForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        stopping = false
         acquireWakeLock()
+        wakeLockHandler.removeCallbacks(wakeLockRenewal)
+        wakeLockHandler.postDelayed(wakeLockRenewal, 4 * 60 * 1000L)
         Log.d(TAG, "Session foreground service started")
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        stopping = true
+        wakeLockHandler.removeCallbacks(wakeLockRenewal)
         releaseWakeLock()
         Log.d(TAG, "Session foreground service stopped")
         super.onDestroy()
