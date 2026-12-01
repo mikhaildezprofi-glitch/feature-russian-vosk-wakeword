@@ -88,6 +88,8 @@ class HotwordService : Service(), VoskRecognitionListener {
     @Volatile private var isSessionActive = false
     @Volatile private var isTtsBargeInWindow = false
     @Volatile private var pendingInterruptLaunch = false
+    // Invalidates delayed wake-word launches when a newer session-control event wins.
+    @Volatile private var interruptLaunchGeneration = 0L
     private var audioRetryCount = 0
     private var watchdogJob: Job? = null
     private var audioStabilityJob: Job? = null
@@ -106,6 +108,7 @@ class HotwordService : Service(), VoskRecognitionListener {
                 ACTION_PAUSE_HOTWORD -> {
                     Log.d(TAG, "Pause signal received")
                     debugLog("Session started — hotword paused")
+                    interruptLaunchGeneration++
                     pendingInterruptLaunch = false
                     isSessionActive = true
                     isTtsBargeInWindow = false
@@ -120,6 +123,7 @@ class HotwordService : Service(), VoskRecognitionListener {
                     Log.d(TAG, "Resume signal received")
                     debugLog("Session ended — resuming hotword")
                     cancelWatchdog()
+                    interruptLaunchGeneration++
                     pendingInterruptLaunch = false
                     // Reset both flags to ensure clean state
                     isSessionActive = false
@@ -141,6 +145,7 @@ class HotwordService : Service(), VoskRecognitionListener {
                 ACTION_RESUME_HOTWORD_FOR_BARGE_IN -> {
                     Log.d(TAG, "TTS barge-in listening window opened")
                     cancelWatchdog()
+                    interruptLaunchGeneration++
                     pendingInterruptLaunch = false
                     isSessionActive = false
                     isTtsBargeInWindow = true
@@ -261,6 +266,8 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        interruptLaunchGeneration++
+        pendingInterruptLaunch = false
         cancelWatchdog()
         try {
             unregisterReceiver(controlReceiver)
@@ -755,6 +762,7 @@ class HotwordService : Service(), VoskRecognitionListener {
         val interruptIntent = Intent("com.openclaw.assistant.ACTION_INTERRUPT_TTS")
         interruptIntent.setPackage(packageName)
         sendBroadcast(interruptIntent)
+        val launchGeneration = ++interruptLaunchGeneration
         pendingInterruptLaunch = true
 
         // Stop service on Main thread to avoid race conditions
@@ -773,8 +781,8 @@ class HotwordService : Service(), VoskRecognitionListener {
                 delay(350) // Give an existing session a moment to claim the interrupt
             }
 
-            if (!pendingInterruptLaunch) {
-                Log.d(TAG, "Barge-in handled by existing session")
+            if (!pendingInterruptLaunch || interruptLaunchGeneration != launchGeneration) {
+                Log.d(TAG, "Wake-word launch superseded by a newer session-control event")
                 return@launch
             }
             pendingInterruptLaunch = false
