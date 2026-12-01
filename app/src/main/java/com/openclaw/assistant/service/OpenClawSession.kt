@@ -1225,6 +1225,9 @@ class OpenClawSession(
                 } else {
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = context.getString(R.string.error_speech_general)
+                    // TTS failed and the session will not continue listening.
+                    // Release its foreground lifetime and let hotword recovery resume.
+                    releaseSessionForegroundForError()
                 }
             } catch (e: CancellationException) {
                 if (!ignoreNextTtsStop) {
@@ -1236,9 +1239,11 @@ class OpenClawSession(
                 }
                 Log.e(TAG, "TTS speak error", e)
                 abandonAudioFocus()
-                releaseWakeLock()
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = context.getString(R.string.error_speech_general)
+                // Match the explicit TTS error path: do not leave hotword paused
+                // until the five-minute watchdog notices the missing session service.
+                releaseSessionForegroundForError()
             }
         }
     }
