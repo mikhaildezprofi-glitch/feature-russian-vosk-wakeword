@@ -2,6 +2,7 @@ package com.openclaw.assistant.chat
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import kotlinx.serialization.json.Json
 import org.junit.Test
 
 class ChatControllerMessageIdentityTest {
@@ -116,32 +117,35 @@ class ChatControllerMessageIdentityTest {
   }
 
   @Test
-  fun latestAssistantMessageIsSelectedInsteadOfUserMessage() {
-    val messages = listOf(
-      ChatMessage("u1", "user", listOf(ChatMessageContent(text = "question")), 1L),
-      ChatMessage("a1", "assistant", listOf(ChatMessageContent(text = "older reply")), 2L),
-      ChatMessage("u2", "user", listOf(ChatMessageContent(text = "next question")), 3L),
-      ChatMessage("a2", "assistant", listOf(ChatMessageContent(text = "latest reply")), 4L),
+  fun terminalEventExtractsTextFromItsOwnAssistantMessage() {
+    val message = Json.parseToJsonElement(
+      """{"role":"assistant","content":[{"type":"text","text":"exact "},{"type":"image"},{"type":"text","text":"reply"}]}""",
     )
 
-    assertEquals("a2", extractLatestAssistantMessage(messages)?.id)
+    assertEquals("exact reply", extractTerminalAssistantText(message))
   }
 
   @Test
-  fun latestAssistantMessageIsNullWhenHistoryHasNoAssistantMessage() {
-    val messages = listOf(
-      ChatMessage("u1", "user", listOf(ChatMessageContent(text = "question")), 1L),
+  fun terminalEventSupportsStringContent() {
+    val message = Json.parseToJsonElement(
+      """{"role":"assistant","content":"direct response"}""",
     )
 
-    assertEquals(null, extractLatestAssistantMessage(messages))
+    assertEquals("direct response", extractTerminalAssistantText(message))
   }
 
   @Test
-  fun newAssistantMessageMustHaveDifferentNonBlankIdentity() {
-    assertEquals(true, isNewAssistantMessage("new-id", "old-id"))
-    assertEquals(false, isNewAssistantMessage("old-id", "old-id"))
-    assertEquals(false, isNewAssistantMessage(null, "old-id"))
-    assertEquals(false, isNewAssistantMessage("", null))
+  fun terminalEventRejectsUserOrContentlessMessages() {
+    val userMessage = Json.parseToJsonElement(
+      """{"role":"user","content":[{"type":"text","text":"not a reply"}]}""",
+    )
+    val contentlessMessage = Json.parseToJsonElement(
+      """{"role":"assistant","content":[]}""",
+    )
+
+    assertEquals(null, extractTerminalAssistantText(userMessage))
+    assertEquals(null, extractTerminalAssistantText(contentlessMessage))
+    assertEquals(null, extractTerminalAssistantText(null))
   }
 
 }
