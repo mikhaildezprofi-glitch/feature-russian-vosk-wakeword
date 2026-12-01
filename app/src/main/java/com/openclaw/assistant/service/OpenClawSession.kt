@@ -402,6 +402,12 @@ class OpenClawSession(
         context.sendBroadcast(intent)
     }
 
+    private fun sendBargeInResumeBroadcast() {
+        val intent = Intent("com.openclaw.assistant.ACTION_RESUME_HOTWORD_FOR_BARGE_IN")
+        intent.setPackage(context.packageName)
+        context.sendBroadcast(intent)
+    }
+
     // Must implement ViewModelStoreOwner for Compose
     override val viewModelStore: androidx.lifecycle.ViewModelStore = androidx.lifecycle.ViewModelStore()
 
@@ -1044,7 +1050,7 @@ class OpenClawSession(
                                 currentState.value = AssistantState.SPEAKING
                                 // Barge-inが有効な場合、読み上げ開始時にHotwordServiceを再開する
                                 if (settings.ttsBargeInEnabled) {
-                                    sendResumeBroadcast()
+                                    sendBargeInResumeBroadcast()
                                 }
                             }
                             is TTSState.Done -> {
