@@ -22,7 +22,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
-data class ChatRunCompletion(val requestId: String, val error: String? = null, val responseText: String? = null)
+data class ChatRunCompletion(val requestId: String, val error: String? = null, val responseText: String? = null, val responseMessageId: String? = null)
 
 class ChatController(
   private val scope: CoroutineScope,
@@ -470,13 +470,13 @@ class ChatController(
             val stillCurrent = synchronized(pendingRuns) {
               pendingRunRevision == historyRevision && pendingRuns.isEmpty()
             }
-            val responseText = if (stillCurrent && _sessionKey.value == historySessionKey) {
+            val responseMessage = if (stillCurrent && _sessionKey.value == historySessionKey) {
               val lastMsg = history.messages.lastOrNull()
               Log.d("ChatDbg", "handleChatEvent: history reloaded msgCount=${history.messages.size} state=$state lastRole=${lastMsg?.role} lastText=${lastMsg?.content?.firstOrNull()?.text?.take(50)}")
               _messages.value = history.messages
               _sessionId.value = history.sessionId
               history.thinkingLevel?.trim()?.takeIf { it.isNotEmpty() }?.let { _thinkingLevel.value = it }
-              extractLatestAssistantResponseText(history.messages)
+              history.messages.lastOrNull { it.role == "assistant" }
             } else {
               Log.d("ChatDbg", "handleChatEvent: discarding stale history response")
               null
@@ -486,10 +486,19 @@ class ChatController(
             if (completedRequestId != null) {
               val completionError = when {
                 state == "error" -> _errorText.value
-                responseText.isNullOrBlank() -> "Could not safely associate a response with this voice request"
+                state == "aborted" -> "Gateway request was aborted"
+                responseMessage?.content?.firstOrNull { it.type == "text" }?.text.isNullOrBlank() ->
+                  "Could not safely associate a response with this voice request"
                 else -> null
               }
-              _runCompletions.emit(ChatRunCompletion(completedRequestId, completionError, responseText))
+              _runCompletions.emit(
+                ChatRunCompletion(
+                  completedRequestId,
+                  completionError,
+                  responseMessage?.content?.firstOrNull { it.type == "text" }?.text,
+                  responseMessage?.id,
+                ),
+              )
             }
           } catch (err: Throwable) {
             if (err is CancellationException) throw err
@@ -753,11 +762,6 @@ private fun JsonElement?.asLongOrNull(): Long? =
     else -> null
   }
 
-
-internal fun extractLatestAssistantResponseText(messages: List<ChatMessage>): String? {
-  return messages.lastOrNull { it.role == "assistant" }
-    ?.content?.firstOrNull { it.type == "text" }?.text
-}
 
 internal fun shouldAcceptChatTerminalEvent(
   isPendingRun: Boolean,
