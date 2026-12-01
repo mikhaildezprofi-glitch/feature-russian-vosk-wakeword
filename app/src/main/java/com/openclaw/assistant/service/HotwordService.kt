@@ -600,13 +600,12 @@ class HotwordService : Service(), VoskRecognitionListener {
         val nextAttempt = audioRetryCount + 1
         val delayMs = AudioRetryPolicy.delayForAttempt(nextAttempt)
         if (delayMs == null) {
-            Log.e(TAG, "Max audio retries ($MAX_AUDIO_RETRIES) exceeded. Giving up.")
-            debugLog("Mic unavailable after $MAX_AUDIO_RETRIES retries — giving up")
-            audioRetryCount = 0
+            Log.e(TAG, "Max audio retries ($AudioRetryPolicy.MAX_ATTEMPTS) exceeded. Giving up.")
+            debugLog("Mic unavailable after $AudioRetryPolicy.MAX_ATTEMPTS retries — giving up")
             showMicUnavailableNotification()
             if (BuildConfig.FIREBASE_ENABLED) {
                 FirebaseCrashlytics.getInstance().recordException(
-                    RuntimeException("Microphone unavailable after $MAX_AUDIO_RETRIES retries")
+                    RuntimeException("Microphone unavailable after $AudioRetryPolicy.MAX_ATTEMPTS retries")
                 )
             }
             return
