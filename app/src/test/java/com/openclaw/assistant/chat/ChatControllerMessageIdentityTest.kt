@@ -78,4 +78,40 @@ class ChatControllerMessageIdentityTest {
     assertEquals("new-2", reconciled[1].id)
     assertNotEquals(reconciled[0].id, reconciled[1].id)
   }
+
+  @Test
+  fun staleTerminalEventIsIgnoredWhileAnotherRunIsPending() {
+    assertEquals(false, shouldAcceptChatTerminalEvent(
+      isPendingRun = false,
+      hasPendingRuns = true,
+      isTerminalState = true,
+    ))
+  }
+
+  @Test
+  fun matchingTerminalEventIsAcceptedWhileRunIsPending() {
+    assertEquals(true, shouldAcceptChatTerminalEvent(
+      isPendingRun = true,
+      hasPendingRuns = true,
+      isTerminalState = true,
+    ))
+  }
+
+  @Test
+  fun replayedTerminalEventIsAcceptedWhenNoRunIsPending() {
+    assertEquals(true, shouldAcceptChatTerminalEvent(
+      isPendingRun = false,
+      hasPendingRuns = false,
+      isTerminalState = true,
+    ))
+  }
+
+  @Test
+  fun untrackedStreamingEventIsIgnored() {
+    assertEquals(false, shouldAcceptChatTerminalEvent(
+      isPendingRun = false,
+      hasPendingRuns = true,
+      isTerminalState = false,
+    ))
+  }
 }
