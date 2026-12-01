@@ -1217,6 +1217,10 @@ class OpenClawSession(
                         currentState.value = AssistantState.IDLE
                         releaseWakeLock()
                         SessionForegroundService.stop(context)
+                        // The session no longer owns the microphone. Resume wake-word
+                        // capture now instead of waiting for the five-minute watchdog.
+                        // The TTS progress flow has completed and run its awaitClose cleanup.
+                        sendResumeBroadcast()
                     }
                 } else {
                     currentState.value = AssistantState.ERROR
