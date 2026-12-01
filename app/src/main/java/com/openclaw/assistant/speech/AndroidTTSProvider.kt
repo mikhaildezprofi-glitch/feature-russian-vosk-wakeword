@@ -156,6 +156,8 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     override fun shutdown() {
         synchronized(utteranceLock) {
             activeUtteranceId = null
+            activeUtteranceCancel?.invoke()
+            activeUtteranceCancel = null
             tts?.stop()
             tts?.shutdown()
             tts = null
