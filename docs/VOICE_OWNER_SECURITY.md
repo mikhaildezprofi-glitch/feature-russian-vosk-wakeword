@@ -91,3 +91,12 @@ Speaker embeddings alone are not proof of liveness. A recording or synthesized i
 - The microphone is not opened by two independent capture loops.
 - The app remains usable through an explicit recovery path if the owner profile is unavailable.
 - CI passes before any device test; the main branch remains untouched until the feature is reviewed and accepted.
+
+
+## Microphone permission and session startup
+
+- `OpenClawSession` checks `RECORD_AUDIO` before starting its microphone foreground service or opening Android speech recognition.
+- The permission is checked again when the user retries and immediately before each recognition attempt, covering revocation while the session object remains alive.
+- If permission is missing, the session enters its localized microphone-permission error state, stops its session foreground service, releases its wake lock, and resumes the hotword service path. No recognizer is started.
+- This is a defensive runtime guard, not a permission-request UI. The app must obtain the Android runtime permission through its normal foreground activity before voice interaction can work.
+- Audio-focus grant/denial handling, Bluetooth/wired route changes, and Android 14–16 foreground-service eligibility still require device-level validation; they are not claimed as solved by this permission guard.
