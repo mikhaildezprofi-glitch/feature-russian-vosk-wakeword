@@ -430,8 +430,6 @@ class ChatController(
     val state = payload["state"].asStringOrNull()
     Log.d("ChatDbg", "handleChatEvent: state=$state runId=$runId sessionKey=$sessionKey pendingRuns=${synchronized(pendingRuns){pendingRuns.toList()}}")
     val isTerminalState = state == "final" || state == "aborted" || state == "error"
-    val pendingRunSnapshot = synchronized(pendingRuns) { pendingRuns.toSet() }
-    val isPendingRun = runId != null && pendingRunSnapshot.contains(runId)
     val bufferedForRequest = if (runId != null) {
       synchronized(pendingRuns) {
         val shouldBuffer = shouldBufferEarlyTerminalEvent(
@@ -455,6 +453,10 @@ class ChatController(
       Log.d("ChatDbg", "handleChatEvent: buffered early terminal event runId=$runId awaiting=$bufferedForRequest")
       return
     }
+    // Re-read after the acknowledgement/buffering critical section so event matching
+    // sees whichever run ID is currently published.
+    val pendingRunSnapshot = synchronized(pendingRuns) { pendingRuns.toSet() }
+    val isPendingRun = runId != null && pendingRunSnapshot.contains(runId)
     // An untracked terminal event can belong to an older request. Never let it reload history
     // while a newer run is pending, because that stale history could satisfy a voice waiter.
     // Unknown terminal events remain acceptable when no request is active (e.g. reconnect replay).
