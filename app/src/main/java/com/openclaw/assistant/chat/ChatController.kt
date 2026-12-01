@@ -64,6 +64,12 @@ class ChatController(
   val sessions: StateFlow<List<ChatSessionEntry>> = _sessions.asStateFlow()
 
   private val pendingRuns = mutableSetOf<String>()
+  // A terminal event can race ahead of the chat.send acknowledgement. While exactly
+  // one send is awaiting its acknowledgement, retain an unmatched terminal event
+  // and reconcile it once the server's actual runId is known.
+  private val awaitingRunAck = mutableSetOf<String>()
+  private val earlyTerminalEventsByRunId = ConcurrentHashMap<String, String>()
+  private val completedBeforeSendAck = ConcurrentHashMap.newKeySet<String>()
   private val requestIdByGatewayRunId = ConcurrentHashMap<String, String>()
   // Monotonic revision prevents an older history RPC from overwriting state after
   // another request starts and finishes while that RPC is still in flight.
@@ -184,6 +190,7 @@ class ChatController(
     armPendingRunTimeout(runId)
     synchronized(pendingRuns) {
       pendingRuns.add(runId)
+      awaitingRunAck.add(runId)
       pendingRunRevision++
       _pendingRunCount.value = pendingRuns.size
     }
@@ -224,8 +231,14 @@ class ChatController(
         val res = session.request("chat.send", params.toString(), timeoutMs = 35_000)
         val actualRunId = parseRunId(res) ?: runId
         Log.d("ChatDbg", "chat.send response: actualRunId=$actualRunId (same=${actualRunId == runId}) res=$res")
-        val requestStillPending = synchronized(pendingRuns) { pendingRuns.contains(runId) }
+        val requestStillPending = synchronized(pendingRuns) {
+          awaitingRunAck.remove(runId)
+          pendingRuns.contains(runId)
+        }
         if (!requestStillPending) {
+          // A terminal event may have completed this request before the acknowledgement.
+          // In that case the server run is already finished and must not be aborted.
+          if (completedBeforeSendAck.remove(runId)) return@launch
           // Cancellation may race with the chat.send acknowledgement. If the gateway
           // assigned a different runId, abort that server-side run as well.
           try {
@@ -250,11 +263,14 @@ class ChatController(
             _pendingRunCount.value = pendingRuns.size
           }
         }
+        // Replay a terminal event that arrived before chat.send told us the actual ID.
+        earlyTerminalEventsByRunId.remove(actualRunId)?.let(::handleChatEvent)
       } catch (err: Throwable) {
         if (err is CancellationException) throw err
         Log.e("ChatDbg", "chat.send error: ${err.message}")
         clearPendingRun(runId)
         requestIdByGatewayRunId.remove(runId)
+        earlyTerminalEventsByRunId.entries.removeIf { it.value.contains(runId) }
         _errorText.value = err.message
         _runCompletions.tryEmit(ChatRunCompletion(runId, err.message ?: "Gateway request failed"))
       }
@@ -409,6 +425,16 @@ class ChatController(
     val isTerminalState = state == "final" || state == "aborted" || state == "error"
     val pendingRunSnapshot = synchronized(pendingRuns) { pendingRuns.toSet() }
     val isPendingRun = runId != null && pendingRunSnapshot.contains(runId)
+    if (isTerminalState && runId != null && !isPendingRun) {
+      val soleAwaitingAck = synchronized(pendingRuns) {
+        if (pendingRuns.size == 1 && awaitingRunAck.size == 1) awaitingRunAck.firstOrNull() else null
+      }
+      if (soleAwaitingAck != null) {
+        earlyTerminalEventsByRunId[runId] = payloadJson
+        Log.d("ChatDbg", "handleChatEvent: buffered early terminal event runId=$runId awaiting=$soleAwaitingAck")
+        return
+      }
+    }
     // An untracked terminal event can belong to an older request. Never let it reload history
     // while a newer run is pending, because that stale history could satisfy a voice waiter.
     // Unknown terminal events remain acceptable when no request is active (e.g. reconnect replay).
@@ -427,7 +453,14 @@ class ChatController(
         // Clear the specific pending run if known, otherwise clear all pending runs.
         val knownPending = runId != null && synchronized(pendingRuns) { pendingRuns.contains(runId) }
         val completedRequestId = runId?.let { requestIdByGatewayRunId.remove(it) ?: it }
-        if (knownPending && runId != null) clearPendingRun(runId) else clearPendingRuns()
+        if (knownPending && runId != null) {
+          synchronized(pendingRuns) {
+            if (awaitingRunAck.remove(runId)) completedBeforeSendAck.add(runId)
+          }
+          clearPendingRun(runId)
+        } else {
+          clearPendingRuns()
+        }
         pendingToolCallsById.clear()
         publishPendingToolCalls()
         _streamingAssistantText.value = null
@@ -542,6 +575,7 @@ class ChatController(
   private fun clearPendingRun(runId: String) {
     pendingRunTimeoutJobs.remove(runId)?.cancel()
     synchronized(pendingRuns) {
+      awaitingRunAck.remove(runId)
       if (pendingRuns.remove(runId)) pendingRunRevision++
       _pendingRunCount.value = pendingRuns.size
     }
@@ -553,12 +587,16 @@ class ChatController(
     }
     pendingRunTimeoutJobs.clear()
     synchronized(pendingRuns) {
+      awaitingRunAck.clear()
       if (pendingRuns.isNotEmpty()) {
         pendingRuns.clear()
         pendingRunRevision++
       }
       _pendingRunCount.value = 0
     }
+    earlyTerminalEventsByRunId.clear()
+    completedBeforeSendAck.clear()
+    requestIdByGatewayRunId.clear()
   }
 
   private fun parseHistory(
