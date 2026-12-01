@@ -160,7 +160,7 @@ class OwnerVoiceEnrollmentActivity : ComponentActivity() {
                 val embedding = try {
                     withContext(Dispatchers.Default) { modelEngine.computeEmbedding(samples) }
                 } finally {
-                    samples.fill(0)
+                    samples.fill(0f)
                 }
                 embeddings.add(embedding)
                 sampleCount = embeddings.size
