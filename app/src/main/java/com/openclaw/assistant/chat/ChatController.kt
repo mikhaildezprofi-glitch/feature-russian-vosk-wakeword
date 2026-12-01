@@ -90,7 +90,7 @@ class ChatController(
     }
     // Not an error; keep connection status in the UI pill.
     _errorText.value = null
-    clearPendingRuns()
+    failPendingRuns("Chat session reloaded")
     pendingToolCallsById.clear()
     publishPendingToolCalls()
     _streamingAssistantText.value = null
@@ -270,7 +270,6 @@ class ChatController(
         Log.e("ChatDbg", "chat.send error: ${err.message}")
         clearPendingRun(runId)
         requestIdByGatewayRunId.remove(runId)
-        earlyTerminalEventsByRunId.entries.removeIf { it.value.contains(runId) }
         _errorText.value = err.message
         _runCompletions.tryEmit(ChatRunCompletion(runId, err.message ?: "Gateway request failed"))
       }
@@ -544,7 +543,7 @@ class ChatController(
       }
       "error" -> {
         _errorText.value = "Event stream interrupted; try refreshing."
-        clearPendingRuns()
+        failPendingRuns("Gateway event stream interrupted")
         pendingToolCallsById.clear()
         publishPendingToolCalls()
         _streamingAssistantText.value = null
@@ -568,6 +567,8 @@ class ChatController(
           }
         if (!stillPending) return@launch
         clearPendingRun(runId)
+        val requestId = requestIdByGatewayRunId.remove(runId) ?: runId
+        _runCompletions.tryEmit(ChatRunCompletion(requestId, "Timed out waiting for a reply"))
         _errorText.value = "Timed out waiting for a reply; try again or refresh."
       }
   }
@@ -579,6 +580,15 @@ class ChatController(
       if (pendingRuns.remove(runId)) pendingRunRevision++
       _pendingRunCount.value = pendingRuns.size
     }
+  }
+
+  private fun failPendingRuns(reason: String) {
+    val runIds = synchronized(pendingRuns) { pendingRuns.toList() }
+    runIds.forEach { gatewayRunId ->
+      val requestId = requestIdByGatewayRunId.remove(gatewayRunId) ?: gatewayRunId
+      _runCompletions.tryEmit(ChatRunCompletion(requestId, reason))
+    }
+    clearPendingRuns()
   }
 
   private fun clearPendingRuns() {
