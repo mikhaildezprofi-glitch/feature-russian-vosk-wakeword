@@ -693,11 +693,12 @@ class OpenClawSession(
                                     Log.d(TAG, "Speech timeout within 10s window ($elapsed ms), retrying...")
                                 } else if (
                                     result.code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
-                                    result.code == SpeechRecognizer.ERROR_CLIENT
+                                    result.code == SpeechRecognizer.ERROR_CLIENT ||
+                                    result.code == SpeechRecognizer.ERROR_AUDIO
                                 ) {
                                     recognizerRecoveryAttempts++
                                     if (SpeechRecognizerRecoveryPolicy.shouldRetry(recognizerRecoveryAttempts)) {
-                                        Log.w(TAG, "SpeechRecognizer recovery attempt $recognizerRecoveryAttempts")
+                                        Log.w(TAG, "SpeechRecognizer recovery attempt $recognizerRecoveryAttempts after error code ${result.code}")
                                         speechManager.destroy()
                                         delay(500)
                                     } else {
