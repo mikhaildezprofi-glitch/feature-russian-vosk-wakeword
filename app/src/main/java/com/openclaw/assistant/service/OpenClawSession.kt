@@ -380,6 +380,7 @@ class OpenClawSession(
             currentState.value = AssistantState.ERROR
             errorMessage.value = context.getString(R.string.error_config_required)
             displayText.value = context.getString(R.string.config_required)
+            releaseSessionForegroundForError()
             return
         }
         if (isOpenClawVoiceTarget()) {
@@ -735,6 +736,7 @@ class OpenClawSession(
                                         currentState.value = AssistantState.ERROR
                                         errorMessage.value = result.message
                                         hasActuallySpoken = true
+                                        releaseSessionForegroundForError()
                                     }
                                 } else if (isTimeout) {
                                     // Timeout - close session without error screen
@@ -752,6 +754,7 @@ class OpenClawSession(
                                     currentState.value = AssistantState.ERROR
                                     errorMessage.value = result.message
                                     hasActuallySpoken = true
+                                    releaseSessionForegroundForError()
                                 }
                             }
                             else -> {}
