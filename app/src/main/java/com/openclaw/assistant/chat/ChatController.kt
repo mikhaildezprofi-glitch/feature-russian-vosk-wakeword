@@ -446,18 +446,24 @@ class ChatController(
             }
             if (!stillCurrent || _sessionKey.value != historySessionKey) {
               Log.d("ChatDbg", "handleChatEvent: discarding stale history response")
-              return@launch
+            } else {
+              val lastMsg = history.messages.lastOrNull()
+              Log.d("ChatDbg", "handleChatEvent: history reloaded msgCount=${history.messages.size} state=$state lastRole=${lastMsg?.role} lastText=${lastMsg?.content?.firstOrNull()?.text?.take(50)}")
+              _messages.value = history.messages
+              _sessionId.value = history.sessionId
+              history.thinkingLevel?.trim()?.takeIf { it.isNotEmpty() }?.let { _thinkingLevel.value = it }
             }
-            val lastMsg = history.messages.lastOrNull()
-            Log.d("ChatDbg", "handleChatEvent: history reloaded msgCount=${history.messages.size} state=$state lastRole=${lastMsg?.role} lastText=${lastMsg?.content?.firstOrNull()?.text?.take(50)}")
-            _messages.value = history.messages
-            _sessionId.value = history.sessionId
-            history.thinkingLevel?.trim()?.takeIf { it.isNotEmpty() }?.let { _thinkingLevel.value = it }
+            // The run has reached a terminal state even if this history snapshot was
+            // stale. Never leave the voice waiter hanging because UI refresh was skipped.
             if (completedRequestId != null) {
               _runCompletions.emit(ChatRunCompletion(completedRequestId, if (state == "error") _errorText.value else null))
             }
-          } catch (_: Throwable) {
-            // best-effort
+          } catch (err: Throwable) {
+            if (err is CancellationException) throw err
+            Log.w("ChatDbg", "chat.history reload failed after terminal event: ${err.message}")
+            if (completedRequestId != null) {
+              _runCompletions.emit(ChatRunCompletion(completedRequestId, err.message ?: "Reply completed but history refresh failed"))
+            }
           }
         }
       }
