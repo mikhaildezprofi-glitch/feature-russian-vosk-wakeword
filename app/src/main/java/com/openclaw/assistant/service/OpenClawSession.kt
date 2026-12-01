@@ -1047,6 +1047,9 @@ class OpenClawSession(
                 val maxLen = minOf(TTSUtils.getMaxInputLength(null), 1000)
                 val chunks = TTSUtils.splitTextForTTS(cleanText, maxLen)
                 var success = chunks.isNotEmpty()
+                // Keep one continuous Vosk barge-in window across all TTS chunks.
+                // Reopening it for every chunk repeatedly stops and restarts AudioRecord.
+                var bargeInWindowOpened = false
                 for (chunk in chunks) {
                     var chunkSuccess = false
                     ttsManager.speakWithProgress(chunk).collect { state ->
@@ -1060,7 +1063,8 @@ class OpenClawSession(
                                 stopThinkingSound()
                                 currentState.value = AssistantState.SPEAKING
                                 // Barge-inが有効な場合、読み上げ開始時にHotwordServiceを再開する
-                                if (settings.ttsBargeInEnabled) {
+                                if (settings.ttsBargeInEnabled && !bargeInWindowOpened) {
+                                    bargeInWindowOpened = true
                                     sendBargeInResumeBroadcast()
                                 }
                             }
