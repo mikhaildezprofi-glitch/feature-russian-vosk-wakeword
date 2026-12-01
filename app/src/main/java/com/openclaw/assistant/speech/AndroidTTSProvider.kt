@@ -129,64 +129,25 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
         } catch (e: Exception) {
             3900
         }
-        
+
         val chunks = splitText(text, maxLen * 9 / 10)
-        
-        for ((index, chunk) in chunks.withIndex()) {
-            val success = speakChunk(chunk, index == 0)
-            if (!success) {
-                Log.e(TAG, "TTS chunk $index failed")
-                return false
+        if (chunks.isEmpty()) return false
+
+        for (chunk in chunks) {
+            var completed = false
+            var failed = false
+            speakWithProgress(chunk).collect { state ->
+                when (state) {
+                    is TTSState.Done -> completed = true
+                    is TTSState.Error -> failed = true
+                    else -> Unit
+                }
             }
+            if (!completed || failed) return false
         }
         return true
     }
-    
-    private suspend fun speakChunk(text: String, isFirst: Boolean): Boolean {
-        val timeoutMs = (30_000L + (text.length * 15L)).coerceAtMost(120_000L)
-        
-        val result = withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine { continuation ->
-                val utteranceId = UUID.randomUUID().toString()
-                
-                val listener = object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) {
-                        if (continuation.isActive) continuation.resume(true)
-                    }
-                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                        if (continuation.isActive) continuation.resume(false)
-                    }
-                    override fun onError(utteranceId: String?) {
-                        if (continuation.isActive) continuation.resume(false)
-                    }
-                }
-                
-                if (isInitialized) {
-                    setupVoice()
-                    tts?.setOnUtteranceProgressListener(listener)
-                    val queueMode = if (isFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-                    val speakResult = tts?.speak(text, queueMode, null, utteranceId)
-                    
-                    if (speakResult != TextToSpeech.SUCCESS) {
-                        if (continuation.isActive) continuation.resume(false)
-                    }
-                } else {
-                    pendingSpeak = {
-                        setupVoice()
-                        tts?.setOnUtteranceProgressListener(listener)
-                        val queueMode = if (isFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-                        tts?.speak(text, queueMode, null, utteranceId)
-                    }
-                }
-                
-                continuation.invokeOnCancellation { tts?.stop() }
-            }
-        }
-        
-        return result ?: false
-    }
-    
+
     override fun stop() {
         synchronized(utteranceLock) {
             activeUtteranceId = null
