@@ -251,6 +251,17 @@ class OpenClawSession(
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_RESUME)
 
+        // VoiceInteractionSession can be re-entered after the user revokes microphone
+        // access in system settings. Do not start a microphone foreground service
+        // or a recognizer when RECORD_AUDIO is no longer granted.
+        if (!hasRecordAudioPermission()) {
+            currentState.value = AssistantState.ERROR
+            errorMessage.value = context.getString(R.string.error_speech_permissions)
+            displayText.value = context.getString(R.string.error_speech_permissions)
+            releaseSessionForegroundForError()
+            return
+        }
+
         // Start foreground service to keep process alive during conversation (screen off)
         SessionForegroundService.start(context)
 
@@ -324,6 +335,13 @@ class OpenClawSession(
      * A failed setup must not leave the foreground notification running or
      * keep Vosk paused while the user is looking at the error/retry screen.
      */
+    private fun hasRecordAudioPermission(): Boolean {
+        return androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
     private fun releaseSessionForegroundForError() {
         SessionForegroundService.stop(context)
         releaseWakeLock()
@@ -331,6 +349,13 @@ class OpenClawSession(
     }
 
     private fun retrySession() {
+        if (!hasRecordAudioPermission()) {
+            currentState.value = AssistantState.ERROR
+            errorMessage.value = context.getString(R.string.error_speech_permissions)
+            displayText.value = context.getString(R.string.error_speech_permissions)
+            releaseSessionForegroundForError()
+            return
+        }
         if (!settings.isConfigured()) {
             currentState.value = AssistantState.ERROR
             errorMessage.value = context.getString(R.string.error_config_required)
@@ -565,6 +590,15 @@ class OpenClawSession(
         initialDelayMs: Long = 50L,
         playReadyTone: Boolean = true
     ) {
+        if (!hasRecordAudioPermission()) {
+            Log.w(TAG, "Microphone permission was revoked before speech recognition started")
+            listeningAttemptId++
+            currentState.value = AssistantState.ERROR
+            errorMessage.value = context.getString(R.string.error_speech_permissions)
+            displayText.value = context.getString(R.string.error_speech_permissions)
+            releaseSessionForegroundForError()
+            return
+        }
         Log.d(TAG, "startListening() called, currentState=${currentState.value}, listeningJob=${listeningJob}, speakingJob=${speakingJob}")
         listeningJob?.cancel()
         acquireWakeLock()
