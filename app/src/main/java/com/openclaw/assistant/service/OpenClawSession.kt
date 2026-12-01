@@ -129,6 +129,7 @@ class OpenClawSession(
 
     // WakeLock to keep CPU alive during voice conversation when screen is off
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wakeLockRenewalJob: Job? = null
 
     override fun onCreate() {
         Log.e(TAG, "Session onCreate start")
@@ -1224,18 +1225,39 @@ class OpenClawSession(
     }
 
     private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            "OpenClawAssistant::SessionWakeLock"
-        ).apply {
-            acquire(10 * 60 * 1000L) // 10 min max to prevent leak
+        if (wakeLock?.isHeld != true) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "OpenClawAssistant::SessionWakeLock"
+            ).apply {
+                setReferenceCounted(false)
+                acquire(10 * 60 * 1000L) // Timed safety limit; renewed while the session is active.
+            }
+            Log.d(TAG, "WakeLock acquired")
         }
-        Log.d(TAG, "WakeLock acquired")
+        if (wakeLockRenewalJob?.isActive != true) {
+            wakeLockRenewalJob = scope.launch {
+                while (isActive) {
+                    delay(8 * 60 * 1000L)
+                    val lock = wakeLock ?: break
+                    try {
+                        // Reacquire to reset the timeout; acquire() alone does not extend a held lock.
+                        if (lock.isHeld) lock.release()
+                        lock.acquire(10 * 60 * 1000L)
+                        Log.d(TAG, "Session WakeLock renewed")
+                    } catch (e: RuntimeException) {
+                        Log.w(TAG, "Session WakeLock renewal failed", e)
+                        break
+                    }
+                }
+            }
+        }
     }
 
     private fun releaseWakeLock() {
+        wakeLockRenewalJob?.cancel()
+        wakeLockRenewalJob = null
         wakeLock?.let {
             if (it.isHeld) {
                 it.release()
