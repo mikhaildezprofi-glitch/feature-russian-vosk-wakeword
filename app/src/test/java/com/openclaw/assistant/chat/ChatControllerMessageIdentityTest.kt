@@ -136,4 +136,12 @@ class ChatControllerMessageIdentityTest {
     assertEquals(null, extractLatestAssistantMessage(messages))
   }
 
+  @Test
+  fun newAssistantMessageMustHaveDifferentNonBlankIdentity() {
+    assertEquals(true, isNewAssistantMessage("new-id", "old-id"))
+    assertEquals(false, isNewAssistantMessage("old-id", "old-id"))
+    assertEquals(false, isNewAssistantMessage(null, "old-id"))
+    assertEquals(false, isNewAssistantMessage("", null))
+  }
+
 }
