@@ -875,11 +875,11 @@ class OpenClawSession(
                     }
                 }
 
-                    if (isOpenClawVoiceTarget()) {
-                        sendViaGateway(message)
-                    } else {
-                        sendViaHttp(message)
-                    }
+                if (isOpenClawVoiceTarget()) {
+                    sendViaGateway(message)
+                } else {
+                    sendViaHttp(message)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
