@@ -45,6 +45,7 @@ class HotwordService : Service(), VoskRecognitionListener {
         private const val SAMPLE_RATE = 16000.0f
         private const val AUDIO_STABILITY_WINDOW_MS = 30_000L
         const val ACTION_RESUME_HOTWORD = "com.openclaw.assistant.ACTION_RESUME_HOTWORD"
+        const val ACTION_RESUME_HOTWORD_FOR_BARGE_IN = "com.openclaw.assistant.ACTION_RESUME_HOTWORD_FOR_BARGE_IN"
         const val ACTION_PAUSE_HOTWORD = "com.openclaw.assistant.ACTION_PAUSE_HOTWORD"
         
         fun start(context: Context) {
@@ -85,6 +86,7 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     @Volatile private var isListeningForCommand = false
     @Volatile private var isSessionActive = false
+    @Volatile private var isTtsBargeInWindow = false
     @Volatile private var pendingInterruptLaunch = false
     private var audioRetryCount = 0
     private var watchdogJob: Job? = null
@@ -106,6 +108,7 @@ class HotwordService : Service(), VoskRecognitionListener {
                     debugLog("Session started — hotword paused")
                     pendingInterruptLaunch = false
                     isSessionActive = true
+                    isTtsBargeInWindow = false
                     // Preserve a wake snapshot, but discard any live rolling audio.
                     OwnerVoiceAudioBuffer.discardLiveFrames()
                     speechService?.shutdown()
@@ -120,6 +123,7 @@ class HotwordService : Service(), VoskRecognitionListener {
                     pendingInterruptLaunch = false
                     // Reset both flags to ensure clean state
                     isSessionActive = false
+                    isTtsBargeInWindow = false
                     isListeningForCommand = false
 
                     // Ensure speechService is cleaned up
@@ -132,6 +136,18 @@ class HotwordService : Service(), VoskRecognitionListener {
                     // Drop any wake snapshot not consumed by a completed session.
                     OwnerVoiceAudioBuffer.clear()
 
+                    resumeHotwordDetection()
+                }
+                ACTION_RESUME_HOTWORD_FOR_BARGE_IN -> {
+                    Log.d(TAG, "TTS barge-in listening window opened")
+                    cancelWatchdog()
+                    pendingInterruptLaunch = false
+                    isSessionActive = false
+                    isTtsBargeInWindow = true
+                    isListeningForCommand = false
+                    speechService?.shutdown()
+                    speechService = null
+                    OwnerVoiceAudioBuffer.clear()
                     resumeHotwordDetection()
                 }
             }
@@ -182,6 +198,7 @@ class HotwordService : Service(), VoskRecognitionListener {
         
         val filter = IntentFilter().apply {
             addAction(ACTION_RESUME_HOTWORD)
+            addAction(ACTION_RESUME_HOTWORD_FOR_BARGE_IN)
             addAction(ACTION_PAUSE_HOTWORD)
         }
         ContextCompat.registerReceiver(this, controlReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -722,7 +739,8 @@ class HotwordService : Service(), VoskRecognitionListener {
         if (isListeningForCommand || (isSessionActive && !settings.ttsBargeInEnabled)) return
         // Only an already-active voice session needs the barge-in handoff grace period.
         // A fresh wake-word launch must not inherit that unrelated 350 ms delay.
-        val sessionWasActive = isSessionActive
+        val sessionWasActive = isSessionActive || isTtsBargeInWindow
+        isTtsBargeInWindow = false
         isListeningForCommand = true
         // Freeze the recent Vosk PCM before stopping its microphone stream.
         OwnerVoiceAudioBuffer.captureForWake()
