@@ -77,7 +77,8 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     
-    private var model: Model? = null
+    @Volatile private var model: Model? = null
+    private var modelInitJob: Job? = null
     private var speechService: VoskAudioRecordService? = null
     
     private lateinit var settings: SettingsRepository
@@ -331,6 +332,9 @@ class HotwordService : Service(), VoskRecognitionListener {
             if (!isSessionActive) startHotwordListening()
             return
         }
+        // onStartCommand can be called repeatedly while model preparation is still
+        // running. Keep one loader so we never construct competing native Models.
+        if (modelInitJob?.isActive == true) return
         debugLog("Vosk: initializing model...")
         val prefs = getSharedPreferences("hotword_prefs", Context.MODE_PRIVATE)
 
@@ -356,7 +360,8 @@ class HotwordService : Service(), VoskRecognitionListener {
             }
         }
 
-        scope.launch(Dispatchers.IO) {
+        modelInitJob = scope.launch(Dispatchers.IO) {
+            var loadedModel: Model? = null
             try {
                 val selectedLanguage = settings.voskWakeLanguage
                 debugLog("Vosk: preparing ${selectedLanguage.uppercase()} wake-word model")
@@ -367,8 +372,10 @@ class HotwordService : Service(), VoskRecognitionListener {
                 }
                 if (modelPath != null) {
                     debugLog("Vosk: model loaded — starting listener")
-                    model = Model(modelPath)
+                    loadedModel = Model(modelPath)
                     withContext(Dispatchers.Main) {
+                        model = loadedModel
+                        loadedModel = null
                         if (!isSessionActive) startHotwordListening()
                     }
                 } else {
@@ -400,6 +407,10 @@ class HotwordService : Service(), VoskRecognitionListener {
                         recordException(e)
                     }
                 }
+            } finally {
+                // If service destruction/cancellation wins after native construction,
+                // do not leak a Model that was never transferred to the service field.
+                loadedModel?.close()
             }
         }
     }
