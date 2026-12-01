@@ -529,6 +529,7 @@ class OpenClawSession(
         listeningJob = scope.launch {
             val startTime = System.currentTimeMillis()
             var hasActuallySpoken = false
+            var recognizerRecoveryAttempts = 0
             
             // Wait for resources to be released before reopening the mic
             delay(initialDelayMs)
@@ -576,6 +577,7 @@ class OpenClawSession(
                             }
                             is SpeechResult.Result -> {
                                 Log.d(TAG, "SpeechResult.Result received: text='${result.text}'")
+                                recognizerRecoveryAttempts = 0
                                 hasActuallySpoken = true
                                 userQuery.value = result.text
                                 sendToOpenClaw(result.text)
@@ -591,8 +593,17 @@ class OpenClawSession(
                                     result.code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                                     result.code == SpeechRecognizer.ERROR_CLIENT
                                 ) {
-                                    speechManager.destroy()
-                                    delay(500)
+                                    recognizerRecoveryAttempts++
+                                    if (SpeechRecognizerRecoveryPolicy.shouldRetry(recognizerRecoveryAttempts)) {
+                                        Log.w(TAG, "SpeechRecognizer recovery attempt $recognizerRecoveryAttempts")
+                                        speechManager.destroy()
+                                        delay(500)
+                                    } else {
+                                        Log.e(TAG, "SpeechRecognizer recovery limit reached")
+                                        currentState.value = AssistantState.ERROR
+                                        errorMessage.value = result.message
+                                        hasActuallySpoken = true
+                                    }
                                 } else if (isTimeout) {
                                     // Timeout - close session without error screen
                                     // But only if AI is not currently thinking or speaking
