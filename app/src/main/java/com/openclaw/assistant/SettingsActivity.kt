@@ -3743,4 +3743,3 @@ fun VoiceVoxSetupDialog(
         }
     )
 }
-}
