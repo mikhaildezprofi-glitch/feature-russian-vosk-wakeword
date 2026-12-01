@@ -683,6 +683,16 @@ class OpenClawSession(
                                 sendToOpenClaw(result.text)
                             }
                             is SpeechResult.Error -> {
+                                if (result.code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                                    Log.w(TAG, "Android speech recognizer reports missing microphone permission")
+                                    currentState.value = AssistantState.ERROR
+                                    errorMessage.value = context.getString(R.string.error_speech_permissions)
+                                    displayText.value = context.getString(R.string.error_speech_permissions)
+                                    hasActuallySpoken = true
+                                    abandonAudioFocus()
+                                    releaseSessionForegroundForError()
+                                    return@collectLatest
+                                }
                                 val elapsed = System.currentTimeMillis() - startTime
                                 val isTimeout = result.code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                                               result.code == SpeechRecognizer.ERROR_NO_MATCH
