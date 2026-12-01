@@ -829,6 +829,8 @@ class OpenClawSession(
                     stopThinkingSound()
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = context.getString(R.string.av_settings_no_hermes)
+                    stopAuxiliarySpeech()
+                    releaseSessionForegroundForError()
                     return@launch
                 }
                 val primaryReply = try {
@@ -851,6 +853,8 @@ class OpenClawSession(
                     stopThinkingSound()
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = e.message ?: context.getString(R.string.error_network)
+                    stopAuxiliarySpeech()
+                    releaseSessionForegroundForError()
                     return@launch
                 }
                 if (primaryReply != null) {
@@ -863,6 +867,8 @@ class OpenClawSession(
                         stopThinkingSound()
                         currentState.value = AssistantState.ERROR
                         errorMessage.value = context.getString(R.string.error_no_response)
+                        stopAuxiliarySpeech()
+                        releaseSessionForegroundForError()
                     }
                     return@launch
                 }
@@ -873,6 +879,8 @@ class OpenClawSession(
                     stopThinkingSound()
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = context.getString(R.string.av_settings_no_hermes)
+                    stopAuxiliarySpeech()
+                    releaseSessionForegroundForError()
                     return@launch
                 }
 
@@ -898,6 +906,8 @@ class OpenClawSession(
                     stopThinkingSound()
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = error.message ?: context.getString(R.string.error_network)
+                    stopAuxiliarySpeech()
+                    releaseSessionForegroundForError()
                 }
             }
         }
@@ -1022,6 +1032,8 @@ class OpenClawSession(
             stopThinkingSound()
             currentState.value = AssistantState.ERROR
             errorMessage.value = context.getString(R.string.error_gateway_not_connected)
+            stopAuxiliarySpeech()
+            releaseSessionForegroundForError()
             return
         }
 
@@ -1058,6 +1070,8 @@ class OpenClawSession(
                 stopThinkingSound()
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = context.getString(R.string.error_no_response)
+                stopAuxiliarySpeech()
+                releaseSessionForegroundForError()
             }
         } catch (cancelled: CancellationException) {
             // chat.send is dispatched by ChatController in its own scope, so
@@ -1095,6 +1109,8 @@ class OpenClawSession(
             cancelWaitPhraseTimer(); cancelInitialFillerPhrase(); stopThinkingSound()
             currentState.value = AssistantState.ERROR
             errorMessage.value = e.message ?: context.getString(R.string.error_network)
+            stopAuxiliarySpeech()
+            releaseSessionForegroundForError()
             return
         }
         if (primaryReply != null) {
@@ -1107,6 +1123,8 @@ class OpenClawSession(
                 cancelInitialFillerPhrase(); stopThinkingSound()
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = context.getString(R.string.error_no_response)
+                stopAuxiliarySpeech()
+                releaseSessionForegroundForError()
             }
             return
         }
@@ -1133,11 +1151,15 @@ class OpenClawSession(
                     stopThinkingSound()
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = response.error
+                    stopAuxiliarySpeech()
+                    releaseSessionForegroundForError()
                 } else {
                     cancelInitialFillerPhrase()
                     stopThinkingSound()
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = context.getString(R.string.error_no_response)
+                    stopAuxiliarySpeech()
+                    releaseSessionForegroundForError()
                 }
             },
             onFailure = { error ->
@@ -1146,6 +1168,8 @@ class OpenClawSession(
                 stopThinkingSound()
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = error.message ?: context.getString(R.string.error_network)
+                stopAuxiliarySpeech()
+                releaseSessionForegroundForError()
             }
         )
     }
