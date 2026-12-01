@@ -476,8 +476,7 @@ class ChatController(
               _messages.value = history.messages
               _sessionId.value = history.sessionId
               history.thinkingLevel?.trim()?.takeIf { it.isNotEmpty() }?.let { _thinkingLevel.value = it }
-              history.messages.lastOrNull { it.role == "assistant" }
-                ?.content?.firstOrNull { it.type == "text" }?.text
+              extractLatestAssistantResponseText(history.messages)
             } else {
               Log.d("ChatDbg", "handleChatEvent: discarding stale history response")
               null
@@ -754,6 +753,11 @@ private fun JsonElement?.asLongOrNull(): Long? =
     else -> null
   }
 
+
+internal fun extractLatestAssistantResponseText(messages: List<ChatMessage>): String? {
+  return messages.lastOrNull { it.role == "assistant" }
+    ?.content?.firstOrNull { it.type == "text" }?.text
+}
 
 internal fun shouldAcceptChatTerminalEvent(
   isPendingRun: Boolean,
