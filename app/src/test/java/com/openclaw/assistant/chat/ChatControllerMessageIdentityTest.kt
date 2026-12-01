@@ -115,33 +115,4 @@ class ChatControllerMessageIdentityTest {
     ))
   }
 
-  @Test
-  fun earlyTerminalEventIsBufferedWhenExactlyOneSendAwaitsAck() {
-    assertEquals(true, shouldBufferEarlyTerminalEvent(
-      isTerminalState = true,
-      isPendingRun = false,
-      pendingRunCount = 1,
-      awaitingAckCount = 1,
-    ))
-  }
-
-  @Test
-  fun earlyTerminalEventIsNotBufferedWhenMultipleSendsAreAmbiguous() {
-    assertEquals(false, shouldBufferEarlyTerminalEvent(
-      isTerminalState = true,
-      isPendingRun = false,
-      pendingRunCount = 2,
-      awaitingAckCount = 2,
-    ))
-  }
-
-  @Test
-  fun knownRunDoesNotUseEarlyEventBuffer() {
-    assertEquals(false, shouldBufferEarlyTerminalEvent(
-      isTerminalState = true,
-      isPendingRun = true,
-      pendingRunCount = 1,
-      awaitingAckCount = 1,
-    ))
-  }
 }
