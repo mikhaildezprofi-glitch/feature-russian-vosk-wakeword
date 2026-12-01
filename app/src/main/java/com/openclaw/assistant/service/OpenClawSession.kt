@@ -814,72 +814,72 @@ class OpenClawSession(
         requestJob = scope.launch {
             try {
                 val agentId = settings.defaultAgentId.takeIf { it.isNotBlank() && it != "main" }
-            val voiceBackendId = resolveVoiceSessionBackendId()
-            if (!isOpenClawVoiceTarget() && voiceBackendId == null) {
-                cancelInitialFillerPhrase()
-                cancelWaitPhraseTimer()
-                stopThinkingSound()
-                currentState.value = AssistantState.ERROR
-                errorMessage.value = context.getString(R.string.av_settings_no_hermes)
-                return@launch
-            }
-            val primaryReply = try {
-                if (voiceBackendId != null) {
-                    com.openclaw.assistant.backend.PrimaryBackendDispatcher.send(
-                        context = context,
-                        userText = message,
-                        backendId = voiceBackendId,
-                        sessionId = settings.sessionId,
-                        agentId = agentId,
-                    )
-                } else {
-                    null
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                cancelInitialFillerPhrase()
-                cancelWaitPhraseTimer()
-                stopThinkingSound()
-                currentState.value = AssistantState.ERROR
-                errorMessage.value = e.message ?: context.getString(R.string.error_network)
-                return@launch
-            }
-            if (primaryReply != null) {
-                val text = primaryReply.text
-                if (text.isNotBlank()) {
-                    displayText.value = text
-                    handleResponseReceived(text)
-                } else {
+                val voiceBackendId = resolveVoiceSessionBackendId()
+                if (!isOpenClawVoiceTarget() && voiceBackendId == null) {
                     cancelInitialFillerPhrase()
+                    cancelWaitPhraseTimer()
                     stopThinkingSound()
                     currentState.value = AssistantState.ERROR
-                    errorMessage.value = context.getString(R.string.error_no_response)
+                    errorMessage.value = context.getString(R.string.av_settings_no_hermes)
+                    return@launch
                 }
-                return@launch
-            }
-
-            if (!isOpenClawVoiceTarget()) {
-                cancelInitialFillerPhrase()
-                cancelWaitPhraseTimer()
-                stopThinkingSound()
-                currentState.value = AssistantState.ERROR
-                errorMessage.value = context.getString(R.string.av_settings_no_hermes)
-                return@launch
-            }
-
-            // Save user message to local DB only for HTTP mode
-            if (!isOpenClawVoiceTarget()) {
-                currentSessionId?.let { sessionId ->
-                    chatRepository.addMessage(sessionId, message, isUser = true)
+                val primaryReply = try {
+                    if (voiceBackendId != null) {
+                        com.openclaw.assistant.backend.PrimaryBackendDispatcher.send(
+                            context = context,
+                            userText = message,
+                            backendId = voiceBackendId,
+                            sessionId = settings.sessionId,
+                            agentId = agentId,
+                        )
+                    } else {
+                        null
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    cancelInitialFillerPhrase()
+                    cancelWaitPhraseTimer()
+                    stopThinkingSound()
+                    currentState.value = AssistantState.ERROR
+                    errorMessage.value = e.message ?: context.getString(R.string.error_network)
+                    return@launch
                 }
-            }
-
-                if (isOpenClawVoiceTarget()) {
-                    sendViaGateway(message)
-                } else {
-                    sendViaHttp(message)
+                if (primaryReply != null) {
+                    val text = primaryReply.text
+                    if (text.isNotBlank()) {
+                        displayText.value = text
+                        handleResponseReceived(text)
+                    } else {
+                        cancelInitialFillerPhrase()
+                        stopThinkingSound()
+                        currentState.value = AssistantState.ERROR
+                        errorMessage.value = context.getString(R.string.error_no_response)
+                    }
+                    return@launch
                 }
+
+                if (!isOpenClawVoiceTarget()) {
+                    cancelInitialFillerPhrase()
+                    cancelWaitPhraseTimer()
+                    stopThinkingSound()
+                    currentState.value = AssistantState.ERROR
+                    errorMessage.value = context.getString(R.string.av_settings_no_hermes)
+                    return@launch
+                }
+
+                // Save user message to local DB only for HTTP mode
+                if (!isOpenClawVoiceTarget()) {
+                    currentSessionId?.let { sessionId ->
+                        chatRepository.addMessage(sessionId, message, isUser = true)
+                    }
+                }
+
+                    if (isOpenClawVoiceTarget()) {
+                        sendViaGateway(message)
+                    } else {
+                        sendViaHttp(message)
+                    }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -1598,5 +1598,3 @@ fun AssistantUI(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
-    }
-}
