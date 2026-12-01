@@ -323,7 +323,14 @@ class NodeRuntime(context: Context) {
         _serverName.value = name
         _remoteAddress.value = remote
         _serverVersion.value = version
+        val previousMainSessionKey = _mainSessionKey.value
         applyMainSessionKey(mainSessionKey)
+        // A reconnect with the same canonical key still needs a fresh history
+        // bootstrap. The disconnect path clears transient chat state, and the
+        // Gateway event stream does not replay the chat history automatically.
+        if (_mainSessionKey.value == previousMainSessionKey) {
+          chat.refresh()
+        }
         updateStatus()
         scope.launch { refreshBrandingFromGateway() }
         scope.launch { gatewayEventHandler.refreshWakeWordsFromGateway() }
